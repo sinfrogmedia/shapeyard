@@ -1,0 +1,21 @@
+# dependencies (installed inside the Docker build)
+node_modules/
+
+# local settings and secrets
+.env
+.env.*
+!.env.example
+
+# account database / backups
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# editor / OS / tool files
+.claude/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log

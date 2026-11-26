@@ -1,0 +1,33 @@
+# fixed project name so the accounts volume stays the same wherever this folder lives
+name: shapeyard
+
+services:
+  shapeyard:
+    build: .
+    image: shapeyard:latest
+    container_name: shapeyard
+    ports:
+      - "${SHAPEYARD_PORT:-8743}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  api:
+    build: ./server
+    image: shapeyard-api:latest
+    container_name: shapeyard-api
+    environment:
+      # designs each normal account may keep (admins are unlimited)
+      DESIGN_LIMIT: "${SHAPEYARD_DESIGN_LIMIT:-20}"
+      # set to false to stop new sign-ups (admins can still manage users)
+      ALLOW_SIGNUP: "${SHAPEYARD_ALLOW_SIGNUP:-true}"
+      # comma-separated emails that are always admins (the first account ever made is admin too)
+      ADMIN_EMAILS: "${SHAPEYARD_ADMIN_EMAILS:-}"
+      # OAuth client ID from Google Cloud Console to enable "Sign in with Google" (needs HTTPS or localhost)
+      GOOGLE_CLIENT_ID: "${SHAPEYARD_GOOGLE_CLIENT_ID:-}"
+    volumes:
+      - shapeyard-data:/data
+    restart: unless-stopped
+
+volumes:
+  shapeyard-data:

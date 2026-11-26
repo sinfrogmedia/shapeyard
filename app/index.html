@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#19304f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Shapeyard">
+<title>Shapeyard</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/build/three.module.js",
+    "three/addons/": "./vendor/three/examples/jsm/",
+    "three-mesh-bvh": "./vendor/three-mesh-bvh/build/index.module.js",
+    "three-bvh-csg": "./vendor/three-bvh-csg/build/index.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand"><span class="mark"><svg viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12v9M20 7.5 12 12 4 7.5"/></svg></span><span class="brand-name">Shapeyard</span></div>
+    <button class="tb icon" data-cmd="designs" data-icon="folder" title="Your designs"></button>
+    <input id="projectName" spellcheck="false" title="Design name">
+    <div class="sep"></div>
+    <button class="tb icon" data-cmd="undo" data-icon="undo" title="Undo (Ctrl+Z)"></button>
+    <button class="tb icon" data-cmd="redo" data-icon="redo" title="Redo (Ctrl+Y)"></button>
+    <!-- Tool strip: inline on desktop, its own scrollable bar on phones -->
+    <div class="tbstrip" id="tbstrip">
+      <button class="tb icon tool" data-tool="select" data-icon="pointer" title="Select (V)"></button>
+      <button class="tb icon" data-cmd="copy" data-icon="copy" title="Copy (Ctrl+C)"></button>
+      <button class="tb icon" data-cmd="paste" data-icon="paste" title="Paste (Ctrl+V)"></button>
+      <button class="tb icon" data-cmd="duplicate" data-icon="duplicate" title="Duplicate in place (Ctrl+D)"></button>
+      <button class="tb icon" data-cmd="delete" data-icon="trash" title="Delete (Del)"></button>
+      <div class="sep"></div>
+      <button class="tb icon" data-cmd="showAll" data-icon="bulb" title="Show all hidden objects"></button>
+      <button class="tb icon" data-cmd="group" data-icon="group" title="Group: merge solids and cut holes (Ctrl+G)"></button>
+      <button class="tb icon" data-cmd="ungroup" data-icon="ungroup" title="Ungroup (Ctrl+Shift+G)"></button>
+      <button class="tb align-btn" data-cmd="alignMode" id="alignBtn" data-icon="align" title="Align: hover a dot to preview, click to line up; click a part to line the others up to it (L)"><span>Align</span></button>
+      <div class="menu-wrap">
+        <button class="tb icon" data-cmd="mirrorMenu" data-icon="mirror" title="Mirror (M)"></button>
+        <div class="menu left hidden" id="mirrorMenu">
+          <div class="menu-row"><button data-cmd="mirrorX">Mirror X</button><button data-cmd="mirrorY">Mirror Y</button><button data-cmd="mirrorZ">Mirror Z</button></div>
+        </div>
+      </div>
+      <button class="tb icon tool" data-tool="place" data-icon="place" title="Place on face: click a face to set the selection on it (P)"></button>
+      <button class="tb icon tool" data-tool="measure" data-icon="ruler" title="Ruler: measure between two points (R)"></button>
+      <button class="tb icon tool" data-tool="workplane" data-icon="workplane" title="Workplane: click a face to build on it (W)"></button>
+      <button class="tb icon" data-cmd="drop" data-icon="drop" title="Drop to bed (D)"></button>
+      <div class="sep"></div>
+      <button class="tb icon tool" data-tool="drawBox" data-icon="drawBox" title="Draw box: drag a footprint, then set height (B)"></button>
+      <button class="tb icon tool" data-tool="drawCyl" data-icon="drawCyl" title="Draw cylinder: drag a footprint, then set height (C)"></button>
+      <div class="menu-wrap">
+        <button class="tb" data-cmd="modifyMenu" data-icon="wand" title="More operations"><span>Modify</span></button>
+        <div class="menu left hidden" id="modifyMenu">
+          <button data-cmd="intersect">Intersect: keep only the overlap</button>
+          <button data-cmd="hull">Hull: wrap in a convex skin</button>
+          <hr>
+          <button data-cmd="hollow">Hollow…</button>
+          <button data-cmd="split">Split with a plane…</button>
+          <button data-cmd="pattern">Pattern / array…</button>
+          <button data-cmd="scalePct">Scale by percent…</button>
+          <button data-cmd="lid">Make lid for box…</button>
+          <hr>
+          <button data-cmd="cmdk">Search all commands… <kbd>Ctrl+K</kbd></button>
+        </div>
+      </div>
+      <div class="sep"></div>
+      <!-- touch stand-ins for Shift / Alt / Ctrl (phones and tablets) -->
+      <div class="modsgrp touch-only">
+        <button class="modbtn" data-mod="multi" title="Tap parts to add them to the selection">Multi</button>
+        <button class="modbtn" data-mod="lock" title="Lock a drag to one direction (like Shift)">Lock axis</button>
+        <button class="modbtn" data-mod="uniform" title="Handles keep proportions (like Shift)">Uniform</button>
+        <button class="modbtn" data-mod="center" title="Handles resize from the centre (like Alt)">Centre</button>
+        <button class="modbtn" data-mod="free" title="Turn off snapping to other parts (like Ctrl)">No snap</button>
+      </div>
+      <button class="tb icon" id="arrowsBtn" data-icon="axes" title="Show XYZ arrows alongside the handles (X)"></button>
+      <div class="modes" id="gizmoModes" hidden>
+        <button class="tb icon mode" data-mode="translate" data-icon="move" title="Arrows: move (G)"></button>
+        <button class="tb icon mode" data-mode="rotate" data-icon="rotate" title="Arrows: rotate (T)"></button>
+        <button class="tb icon mode" data-mode="scale" data-icon="scale" title="Arrows: scale (S)"></button>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <button class="tb icon" id="fsBtn" data-icon="maximize" title="Full screen"></button>
+    <button class="tb desk-only" data-cmd="import" data-icon="upload" title="Import 3MF / STL / OBJ or open a .shapeyard.json file"><span>Import</span></button>
+    <div class="menu-wrap">
+      <button class="tb primary" data-cmd="exportMenu" data-icon="download" title="Export / save"><span>Export</span></button>
+      <div class="menu hidden" id="exportMenu">
+        <button data-cmd="export3mf">3MF with colours: whole design</button>
+        <button data-cmd="export3mfSel">3MF with colours: selection only</button>
+        <button data-cmd="exportStl">STL: whole design</button>
+        <button data-cmd="exportStlSel">STL: selection only</button>
+        <button data-cmd="exportObj">OBJ: whole design</button>
+        <hr>
+        <button data-cmd="saveFile">Save design file (.json)</button>
+        <button data-cmd="import">Import 3MF / STL / OBJ / design…</button>
+      </div>
+    </div>
+    <div class="menu-wrap" id="acctWrap" hidden>
+      <button class="tb icon acct-btn" data-cmd="acctMenu" id="acctBtn" title="Your account"><span id="acctInitial">?</span></button>
+      <div class="menu hidden" id="acctMenu">
+        <div class="acct-head"><strong id="acctName"></strong><span class="muted small" id="acctEmail"></span><span class="acct-quota" id="acctQuota"></span></div>
+        <hr>
+        <button data-cmd="designs">Your designs</button>
+        <button data-cmd="changePassword">Change password…</button>
+        <button data-cmd="adminPanel" id="adminBtn" hidden>Admin: users…</button>
+        <hr>
+        <button data-cmd="signOut">Sign out</button>
+      </div>
+    </div>  </header>
+
+  <aside id="palette" class="sheet">
+    <div class="sheet-head mobile-only"><span>Add a shape</span><button class="tb icon" data-close-sheet data-icon="x" title="Close"></button></div>
+    <input id="shapeSearch" class="shape-search" type="search" placeholder="Find a shape…" autocomplete="off" spellcheck="false">
+    <div id="paletteGroups"></div>
+    <h3>Grid &amp; bed</h3>
+    <div class="settings">
+      <label>Snap grid
+        <select id="snapSel">
+          <option value="0">Off</option><option value="0.1">0.1 mm</option><option value="0.25">0.25 mm</option>
+          <option value="0.5">0.5 mm</option><option value="1">1 mm</option><option value="2">2 mm</option>
+          <option value="5">5 mm</option><option value="10">10 mm</option>
+        </select>
+      </label>
+      <label>Rotation snap
+        <select id="rotSnapSel">
+          <option value="0">Off</option><option value="1">1°</option><option value="5">5°</option>
+          <option value="15">15°</option><option value="45">45°</option>
+        </select>
+      </label>
+      <label>Print bed
+        <select id="bedSel">
+          <option value="180x180">180 × 180 mm</option><option value="220x220">220 × 220 mm</option>
+          <option value="250x210">250 × 210 mm</option><option value="256x256">256 × 256 mm</option>
+          <option value="235x235">235 × 235 mm</option><option value="300x300">300 × 300 mm</option>
+          <option value="350x350">350 × 350 mm</option><option value="400x400">400 × 400 mm</option>
+        </select>
+      </label>
+    </div>
+    <p class="hint desk-only">Click a shape to add it, or drag it onto the bed. Drop STL/OBJ files anywhere on the view to import.</p>
+  </aside>
+
+  <div id="viewport">
+    <canvas id="canvas"></canvas>
+    <div id="hud"><svg id="hudSvg"></svg></div>
+    <div id="sliceLegend" hidden></div>
+    <div id="viewcube" title="Click a face to look from that side"><div class="vc-cube"></div><button class="vc-home" data-view="iso" title="Home view">⌂</button></div>
+    <div id="viewbtns">
+      <button data-view="iso" data-icon="cube" title="Home view"></button>
+      <button data-view="top" title="Top view">Top</button>
+      <button data-view="front" title="Front view">Front</button>
+      <button data-view="right" title="Right view">Right</button>
+      <button data-view="fit" data-icon="fit" title="Fit to view (F)"></button>
+      <button id="orthoBtn" title="Toggle perspective / orthographic (O)">Persp</button>
+      <button id="overhangBtn" title="Highlight overhangs steeper than 45°">Overhangs</button>
+    </div>
+    <div id="wpBadge" hidden><span>Workplane on face</span><button id="wpReset">Reset to bed</button></div>
+    <div id="toolHint" hidden></div>
+    <div id="marquee" hidden></div>
+    <div id="measureLabel" hidden></div>
+    <div id="dimLabel" hidden></div>
+    <div id="dropHint" hidden>Drop to add</div>
+    <div id="webglError" hidden>WebGL is not available in this browser, so the 3D view can't start.</div>
+  </div>
+
+  <aside id="sidebar">
+    <section id="inspectorSheet" class="sheet">
+      <div class="sheet-head mobile-only"><span>Properties</span><button class="tb icon" data-close-sheet data-icon="x" title="Close"></button></div>
+      <div id="inspector"></div>
+    </section>
+    <section id="outlineWrap" class="sheet">
+      <div class="sheet-head mobile-only"><span>Objects</span><button class="tb icon" data-close-sheet data-icon="x" title="Close"></button></div>
+      <h3>Objects <span id="outlineCount" class="pill">0</span></h3>
+      <div id="outline"></div>
+    </section>
+  </aside>
+
+  <footer id="status" class="sheet">
+    <div class="sheet-head mobile-only"><span>View, section &amp; slice</span><button class="tb icon" data-close-sheet data-icon="x" title="Close"></button></div>
+    <div id="statusText"></div>
+    <div id="layerCtl">
+      <label class="chk"><input type="checkbox" id="layerOn"><span data-icon="layers"></span> Section</label>
+      <select id="secAxis" title="Section direction">
+        <option value="z">Layers (Z)</option><option value="x">Cut across X</option><option value="y">Cut across Y</option>
+      </select>
+      <select id="layerH" title="Layer height">
+        <option value="0.08">0.08 mm</option><option value="0.12">0.12 mm</option><option value="0.16">0.16 mm</option>
+        <option value="0.2">0.20 mm</option><option value="0.28">0.28 mm</option>
+      </select>
+      <input type="range" id="layerSlider" min="0" max="100" value="100" disabled>
+      <span id="layerLabel" class="muted"></span>
+      <label class="chk" title="Show walls, infill and supports for the current layer, like a slicer"><input type="checkbox" id="sliceOn"> Slice preview</label>
+      <button class="tb icon" id="sliceSettings" data-icon="gear" title="Print settings: walls, infill, supports"></button>
+    </div>
+    <div id="saveState" class="muted"></div>
+  </footer>
+
+  <!-- Phone navigation -->
+  <nav id="mnav" class="mobile-only">
+    <button data-sheet="palette"><span data-icon="plus"></span>Shapes</button>
+    <button data-sheet="inspectorSheet"><span data-icon="sliders"></span>Edit<b id="mnavSel" class="nbadge" hidden></b></button>
+    <button data-sheet="outlineWrap"><span data-icon="list"></span>Objects</button>
+    <button data-sheet="status"><span data-icon="layers"></span>Slice</button>
+    <button data-cmd="cmdk"><span data-icon="search"></span>Search</button>
+  </nav>
+</div>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-card">
+    <header><h2>Your designs</h2><button class="tb icon" data-cmd="closeModal" data-icon="x" title="Close"></button></header>
+    <p class="muted" id="designsNote">Designs are saved in this browser automatically. Use “Save design file” to keep a copy elsewhere.</p>
+    <div id="designsGrid"></div>
+  </div>
+</div>
+<div id="authScreen" class="auth hidden">
+  <div class="auth-card">
+    <div class="auth-brand"><span class="auth-logo"><svg viewBox="0 0 24 24"><path d="M12 2 21 7v10l-9 5-9-5V7z" fill="var(--accent)"/><path d="M12 12 21 7M12 12v10M12 12 3 7" stroke="var(--cream)" stroke-width="1.6" fill="none"/></svg></span><h1>Shapeyard</h1></div>
+    <div class="seg two auth-tabs"><button type="button" data-auth-tab="login" class="on">Sign in</button><button type="button" data-auth-tab="register">Create account</button></div>
+    <form id="authForm" novalidate>
+      <label class="auth-field reg-only"><span>Name</span><input name="name" autocomplete="name" maxlength="60" placeholder="What should we call you?"></label>
+      <label class="auth-field"><span>Email</span><input name="email" type="email" autocomplete="email" required></label>
+      <label class="auth-field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required minlength="8"></label>
+      <p class="auth-hint reg-only muted small">At least 8 characters. You get <b id="authLimit">20</b> designs.</p>
+      <p class="auth-error" id="authError" hidden></p>
+      <button class="btn accent auth-submit" type="submit" id="authSubmit">Sign in</button>
+    </form>
+    <div id="googleWrap" hidden><div class="auth-or"><span>or</span></div><div id="googleBtn"></div></div>
+    <div id="authRetry" hidden><p class="auth-error">Can't reach the Shapeyard server.</p><button class="btn" type="button" id="authRetryBtn">Try again</button></div>
+  </div>
+</div>
+<div id="adminModal" class="modal hidden">
+  <div class="modal-card admin-card">
+    <header><h2>Users</h2><button class="tb icon" data-cmd="closeAdmin" data-icon="x" title="Close"></button></header>
+    <p class="muted small" id="adminNote"></p>
+    <div class="admin-scroll"><table class="admin-table"><thead><tr><th>User</th><th>Designs</th><th>Limit</th><th>Admin</th><th></th></tr></thead><tbody id="adminRows"></tbody></table></div>
+  </div>
+</div>
+<div id="dialog" class="modal hidden"></div>
+<div id="cmdk" class="modal hidden">
+  <div class="cmdk-card">
+    <input id="cmdkInput" placeholder="Search commands and shapes…" autocomplete="off" spellcheck="false">
+    <div id="cmdkList"></div>
+  </div>
+</div>
+<div id="ctxMenu" class="menu hidden"></div>
+<div id="toasts"></div>
+<input type="file" id="fileInput" accept=".3mf,.stl,.obj,.json" multiple hidden>
+<script type="module" src="main.js"></script>
+</body>
+</html>

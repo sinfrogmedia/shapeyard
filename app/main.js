@@ -12,7 +12,7 @@ import { mergeGeometries, mergeVertices, toCreasedNormals } from 'three/addons/u
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
 import { MeshBVH } from 'three-mesh-bvh';
-import * as G from './geo.js';
+import * as G from './geo.js?v=__BUILD__'; // build stamp: browsers fetch new files after every update, even behind Cloudflare
 
 /* =====================================================================
    Helpers
@@ -79,7 +79,9 @@ const icon = name => `<svg class="i" viewBox="0 0 24 24">${ICONS[name] || ''}</s
    business website). It reads edition/edition.json and edition/theme.css, which the site mounts next
    to the app; the normal edition ships an empty {}. Fixes to the app reach every edition.
    ===================================================================== */
+const BUILD = '__BUILD__';
 const EDITION = await fetch('edition/edition.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : {})).catch(() => ({}));
+if (EDITION.logo && !/[?]/.test(EDITION.logo)) EDITION.logo += '?v=' + BUILD;
 const NO_EXPORT = EDITION.export === false, NO_IMPORT = EDITION.import === false;
 (function applyEdition() {
   if (EDITION.title) document.title = EDITION.title;
@@ -93,6 +95,8 @@ const NO_EXPORT = EDITION.export === false, NO_IMPORT = EDITION.import === false
 $$('[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)));
 /** A colour from the theme's CSS variables (so editions and seasons can recolour the 3D view and the plate). */
 function cssColor(name, fallback) { const v = getComputedStyle(document.body).getPropertyValue(name).trim(); return /^#[0-9a-f]{3,8}$|^rgb/i.test(v) ? v : fallback; }
+/** Wording the website's admin set for the lab (send note, ticket text) wins over edition.json. */
+function mergeSiteText(text) { for (const [k, v] of Object.entries(text || {})) if (typeof v === 'string' && v.trim()) EDITION[k] = v; }
 /** Follow the website's seasonal theme (winter, Thanksgiving, New Year…): a body class, its greeting, and the 3D colours. */
 let currentSeason = null;
 function applySeason(season) {
@@ -3620,7 +3624,7 @@ $$('[data-auth-tab]').forEach(b => b.addEventListener('click', () => setAuthTab(
 function authError(msg) { const el = $('#authError'); el.textContent = msg; el.hidden = !msg; }
 function signedIn(me) {
   account = me;
-  applySeason(me.season);
+  applySeason(me.season); mergeSiteText(me.text);
   lastServerInfo = { ...lastServerInfo, ...me, user: undefined };
   $('#authScreen').classList.add('hidden');
   updateAccountUI();
@@ -3694,7 +3698,7 @@ async function initAccount() {
       if (e.status === 401) {
         serverMode = true;
         lastServerInfo = { ...lastServerInfo, ...(e.data || {}) };
-        applySeason(e.data?.season);
+        applySeason(e.data?.season); mergeSiteText(e.data?.text);
         if (e.data?.limit) $('#authLimit').textContent = e.data.limit;
         await showAuth(e.data || {}); return;
       }
@@ -5046,4 +5050,6 @@ tween = null;
 if (state.objects.length) setTimeout(() => fitView(), 60);
 setSaveState(lastRaw ? (serverMode ? 'Saved to your account' : 'Saved in browser') : 'Not saved yet');
 requestAnimationFrame(loop);
+// "Open print requests" from the website's admin lands here with #requests
+if (location.hash === '#requests' && account?.requests && account.user?.admin) setTimeout(() => adminRequests(), 300);
 window.shapeyard = { state, sync, apply, groupSelection, setSelection, addFromPalette, get camera() { return camera; }, orbit, transform, pivot, applySeason, selection, COMMANDS, distribute, meshes, geoVolume }; // handy for debugging in the console

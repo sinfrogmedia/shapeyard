@@ -23,14 +23,17 @@ const TURNSTILE_SECRET = (process.env.TURNSTILE_SECRET_KEY || '').trim() || null
 const SUMMARY_TOKEN = (process.env.SUMMARY_TOKEN || '').trim() || null;
 // follow a website's seasonal theme: it answers { theme: 'winter' | 'thanksgiving' | 'newyear' | 'default', hello }
 const SITE_INFO_URL = (process.env.SITE_INFO_URL || '').trim() || null;
-let siteInfo = { theme: 'default', hello: '' };
+let siteInfo = { theme: 'default', hello: '', text: {} };
 async function refreshSiteInfo() {
   if (!SITE_INFO_URL) return;
   try {
     const r = await fetch(SITE_INFO_URL, { signal: AbortSignal.timeout(4000) });
     if (!r.ok) return;
     const j = await r.json();
-    siteInfo = { theme: /^[a-z0-9-]{1,30}$/.test(j.theme || '') ? j.theme : 'default', hello: String(j.hello || '').slice(0, 80) };
+    // wording the website's admin can change (only these keys, plain text)
+    const text = {};
+    for (const k of ['sendNote', 'ticketNote', 'ticketHelp']) if (typeof j.text?.[k] === 'string' && j.text[k].trim()) text[k] = j.text[k].trim().slice(0, 600);
+    siteInfo = { theme: /^[a-z0-9-]{1,30}$/.test(j.theme || '') ? j.theme : 'default', hello: String(j.hello || '').slice(0, 80), text };
   } catch { /* website offline: keep the last known theme */ }
 }
 refreshSiteInfo();
@@ -127,7 +130,7 @@ const publicUser = u => ({ id: u.id, email: KIDS ? '' : u.email, username: u.ema
 const serverInfo = () => ({
   edition: EDITION, accounts: KIDS ? 'username' : 'email', requests: REQUESTS,
   google: KIDS ? null : GOOGLE_CLIENT_ID, turnstile: TURNSTILE_SITE && TURNSTILE_SECRET ? TURNSTILE_SITE : null,
-  signup: ALLOW_SIGNUP, limit: DESIGN_LIMIT, season: siteInfo,
+  signup: ALLOW_SIGNUP, limit: DESIGN_LIMIT, season: { theme: siteInfo.theme, hello: siteInfo.hello }, text: siteInfo.text,
 });
 function mePayload(u) {
   return { ...serverInfo(), user: publicUser(u), designCount: designCount(u), designLimit: limitOf(u) };

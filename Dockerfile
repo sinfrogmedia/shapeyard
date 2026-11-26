@@ -23,6 +23,8 @@ COPY nginx.conf /etc/nginx/templates/default.conf.template
 RUN rm -f /etc/nginx/conf.d/default.conf
 ENV SY_ACCESS_LOG="/var/log/nginx/access.log main" SY_ERROR_LEVEL=warn
 COPY app/ /usr/share/nginx/html/
+# stamp this build into file addresses (main.js?v=…) so browsers and Cloudflare always load the new version
+RUN BUILD=$(date +%s) && sed -i "s/__BUILD__/$BUILD/g" /usr/share/nginx/html/index.html /usr/share/nginx/html/main.js
 COPY --from=deps /build/node_modules/three/build            /usr/share/nginx/html/vendor/three/build
 COPY --from=deps /build/node_modules/three/examples/jsm     /usr/share/nginx/html/vendor/three/examples/jsm
 COPY --from=deps /build/node_modules/three/examples/fonts   /usr/share/nginx/html/vendor/three/examples/fonts

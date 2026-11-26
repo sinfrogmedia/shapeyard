@@ -97,6 +97,16 @@ Two containers run: **shapeyard** (nginx serving the app) and **shapeyard-api** 
 - Exact copies stacked in the same spot are merged once when grouping, so a duplicated part that was never moved can't break the cut.
 - Undo/redo, copy/paste, hide/lock, and a renameable object list.
 
+## Site edition (a themed copy, such as a kids' design lab)
+
+The same app can run a second time with its own look, wording, accounts and designs, side by side with the main one. Every fix to Shapeyard reaches both.
+
+- Start it: `docker compose -f docker-compose.kids.yml up -d --build` (port 8744 by default; settings start with `KIDS_` in `.env.example`).
+- **Look and wording** come from a folder mounted at `edition/`: `edition.json` (title, logo, button and ticket wording, `"export": false`, `"import": false`) and `theme.css` (colour overrides). The main app ships an empty `edition/`.
+- **Accounts with no personal information:** people make up a username and a password. Email addresses and phone numbers are refused as usernames, and the sign-up screen says plainly that nothing personal is saved. The site edition also keeps no visitor logs.
+- **Send to be printed:** a person sends a design and gets a ticket image with a random code like `MAKE-4827`, to save or print. The maker sees it in **Admin → Print requests** (status, note, *Open a copy*) and downloads it as `MAKE-4827.3mf` for the slicer. Nothing is paid or printed online.
+- **Bot checks:** a hidden trap field, a too-fast check, and per-account limits. Cloudflare Turnstile can be switched on by adding its two keys.
+- `GET /api/requests/summary` with header `X-Summary-Token` returns counts only (new, talked, printing, ready), for a website dashboard.
 ## Phones and tablets
 
 - **Phone layout** switches on automatically.
@@ -145,6 +155,7 @@ Two containers run: **shapeyard** (nginx serving the app) and **shapeyard-api** 
 app/            static site (index.html, style.css, main.js, geo.js for the shape builders and modifiers)
 server/         accounts + design storage API (server.mjs, Dockerfile; Node 22, no npm packages)
 Dockerfile      node stage installs pinned three.js, CSG libs and fonts; nginx stage serves them
+docker-compose.kids.yml  the themed site edition (second copy, own data)
 .env.example    settings you can copy to .env
 nginx.conf
 docker-compose.yml

@@ -18,7 +18,10 @@ RUN set -e; mkdir -p /build/licenses; cd node_modules; \
 
 # ---- 2. static site served by nginx (proxies /api to the accounts service) ----
 FROM nginx:1.27-alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# nginx.conf is a template: SY_ACCESS_LOG / SY_ERROR_LEVEL are filled in when the container starts
+COPY nginx.conf /etc/nginx/templates/default.conf.template
+RUN rm -f /etc/nginx/conf.d/default.conf
+ENV SY_ACCESS_LOG="/var/log/nginx/access.log main" SY_ERROR_LEVEL=warn
 COPY app/ /usr/share/nginx/html/
 COPY --from=deps /build/node_modules/three/build            /usr/share/nginx/html/vendor/three/build
 COPY --from=deps /build/node_modules/three/examples/jsm     /usr/share/nginx/html/vendor/three/examples/jsm

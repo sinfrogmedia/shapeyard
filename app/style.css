@@ -5,7 +5,7 @@
 @font-face { font-family: Fredoka; font-weight: 700; font-display: swap; src: url(vendor/fonts/fredoka-latin-700-normal.woff2) format('woff2'); }
 
 :root {
-  /* palette taken from the McCarthy Creations logo: navy field, coral red, cream, gold, rainbow */
+  /* palette: navy field, coral red, cream, gold, rainbow */
   --bg: #12223b;
   --panel: #19304f;
   --panel2: #213e66;

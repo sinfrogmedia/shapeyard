@@ -1,8 +1,10 @@
 # Shapeyard
 
+Made by **FrogPrints** · follow on TikTok: [@frog3dprints](https://www.tiktok.com/@frog3dprints)
+
 A self-hosted, browser-based block modeler for 3D-printable parts. You build parts by stacking basic shapes, turning some into holes, and grouping them. Grouping does real CSG (solid geometry) work: it merges the solids and cuts the holes out. It works with a mouse and on phones and tablets, and exports 3MF files that open straight in slicers such as OrcaSlicer.
 
-> **Licence:** free for personal, hobby and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use, including hosting it as a service, needs written permission from McCarthy Creations. See [Licence](#licence).
+> **Licence:** free for personal, hobby and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use, including hosting it as a service, needs written permission from FrogPrints. See [Licence](#licence).
 
 ## Run it
 
@@ -150,14 +152,14 @@ docker-compose.yml
 
 ## Licence
 
-Copyright © 2026 McCarthy Creations.
+Copyright © 2026 FrogPrints · TikTok [@frog3dprints](https://www.tiktok.com/@frog3dprints)
 
 Shapeyard is **source-available**, not open source. It's licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE):
 
 - **Allowed without asking:** personal use, hobby projects, study, research and testing, and use by charities, schools, public research bodies and government institutions. You may change it and share copies, as long as the licence and its `Required Notice:` line go with them.
 - **Needs written permission:** any commercial use, such as running it for a business, selling it, or offering it to others as a hosted design or printing service.
 
-For a commercial licence, contact McCarthy Creations.
+For a commercial licence, message FrogPrints on TikTok: [@frog3dprints](https://www.tiktok.com/@frog3dprints).
 
 Shapeyard uses open-source libraries and fonts under their own licences (MIT, Apache 2.0, SIL Open Font License). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the full texts are also served by the app at `/licenses/`.
 

@@ -4,7 +4,7 @@
   "private": true,
   "description": "Browser-based block modeler for 3D printable parts",
   "license": "PolyForm-Noncommercial-1.0.0",
-  "author": "McCarthy Creations",
+  "author": "FrogPrints (https://www.tiktok.com/@frog3dprints)",
   "dependencies": {
     "@fontsource/allerta-stencil": "5.3.0",
     "@fontsource/anton": "5.3.0",

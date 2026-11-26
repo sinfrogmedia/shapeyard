@@ -21,6 +21,20 @@ const TURNSTILE_SITE = (process.env.TURNSTILE_SITE_KEY || '').trim() || null;
 const TURNSTILE_SECRET = (process.env.TURNSTILE_SECRET_KEY || '').trim() || null;
 // lets the website's own admin dashboard ask "how many new print requests?" (header X-Summary-Token)
 const SUMMARY_TOKEN = (process.env.SUMMARY_TOKEN || '').trim() || null;
+// follow a website's seasonal theme: it answers { theme: 'winter' | 'thanksgiving' | 'newyear' | 'default', hello }
+const SITE_INFO_URL = (process.env.SITE_INFO_URL || '').trim() || null;
+let siteInfo = { theme: 'default', hello: '' };
+async function refreshSiteInfo() {
+  if (!SITE_INFO_URL) return;
+  try {
+    const r = await fetch(SITE_INFO_URL, { signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return;
+    const j = await r.json();
+    siteInfo = { theme: /^[a-z0-9-]{1,30}$/.test(j.theme || '') ? j.theme : 'default', hello: String(j.hello || '').slice(0, 80) };
+  } catch { /* website offline: keep the last known theme */ }
+}
+refreshSiteInfo();
+setInterval(refreshSiteInfo, 60e3).unref();
 const SESSION_DAYS = 30;
 const MAX_BODY = 60 * 1024 * 1024;
 
@@ -113,7 +127,7 @@ const publicUser = u => ({ id: u.id, email: KIDS ? '' : u.email, username: u.ema
 const serverInfo = () => ({
   edition: EDITION, accounts: KIDS ? 'username' : 'email', requests: REQUESTS,
   google: KIDS ? null : GOOGLE_CLIENT_ID, turnstile: TURNSTILE_SITE && TURNSTILE_SECRET ? TURNSTILE_SITE : null,
-  signup: ALLOW_SIGNUP, limit: DESIGN_LIMIT,
+  signup: ALLOW_SIGNUP, limit: DESIGN_LIMIT, season: siteInfo,
 });
 function mePayload(u) {
   return { ...serverInfo(), user: publicUser(u), designCount: designCount(u), designLimit: limitOf(u) };

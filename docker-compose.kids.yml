@@ -41,6 +41,8 @@ services:
       TURNSTILE_SECRET_KEY: "${KIDS_TURNSTILE_SECRET_KEY:-}"
       # lets the website's admin dashboard read the number of new requests
       SUMMARY_TOKEN: "${KIDS_SUMMARY_TOKEN:-}"
+      # the website's address for its seasonal theme, so the lab matches (winter, Thanksgiving, New Year)
+      SITE_INFO_URL: "${KIDS_SITE_INFO_URL:-http://host.docker.internal:8090/designlab.json}"
     volumes:
       - kids-data:/data
     restart: unless-stopped

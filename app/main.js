@@ -91,6 +91,31 @@ const NO_EXPORT = EDITION.export === false, NO_IMPORT = EDITION.import === false
   if (NO_IMPORT) $$('[data-cmd="import"]').forEach(b => b.remove());
 })();
 $$('[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)));
+/** A colour from the theme's CSS variables (so editions and seasons can recolour the 3D view and the plate). */
+function cssColor(name, fallback) { const v = getComputedStyle(document.body).getPropertyValue(name).trim(); return /^#[0-9a-f]{3,8}$|^rgb/i.test(v) ? v : fallback; }
+/** Follow the website's seasonal theme (winter, Thanksgiving, New Year…): a body class, its greeting, and the 3D colours. */
+let currentSeason = null;
+function applySeason(season) {
+  const th = season?.theme && season.theme !== 'default' ? String(season.theme).replace(/[^a-z0-9-]/gi, '') : null;
+  if (th === currentSeason) return;
+  [...document.body.classList].filter(c => c.startsWith('season-')).forEach(c => document.body.classList.remove(c));
+  if (th) document.body.classList.add('season-' + th);
+  currentSeason = th;
+  // a layer over the 3D view for the theme's drifting flakes / leaves / confetti (clicks pass through)
+  let drift = $('#seasonDrift');
+  if (th && !drift) { drift = document.createElement('div'); drift.id = 'seasonDrift'; drift.className = 'season-drift'; drift.setAttribute('aria-hidden', 'true'); $('#viewport').append(drift); }
+  else if (!th) drift?.remove();
+  let hello = $('#seasonHello');
+  if (th && season.hello) {
+    if (!hello) { hello = document.createElement('span'); hello.id = 'seasonHello'; hello.className = 'season-hello'; $('.brand')?.after(hello); }
+    hello.textContent = season.hello;
+  } else hello?.remove();
+  // recolour the 3D view to match
+  if (typeof scene !== 'undefined') {
+    scene.background = new THREE.Color(cssColor('--scene-bg', '#1d3961'));
+    buildBed(); invalidate();
+  }
+}
 
 function toast(msg, kind = 'info') {
   const t = document.createElement('div');
@@ -979,7 +1004,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1d3961);
+scene.background = new THREE.Color(cssColor('--scene-bg', '#1d3961'));
 const perspCam = new THREE.PerspectiveCamera(38, 1, 0.5, 6000);
 perspCam.up.set(0, 0, 1);
 perspCam.position.set(220, -280, 230);
@@ -1019,7 +1044,7 @@ let bedSize = [256, 256];
 function buildBed() {
   const [w, d] = bedSize = BEDS[state.settings.bed] || BEDS['256x256'];
   bed.children.slice().forEach(c => { bed.remove(c); c.geometry?.dispose(); c.material?.dispose(); });
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color: 0x2b5590, roughness: 0.95 }));
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color: new THREE.Color(cssColor('--bed', '#2b5590')), roughness: 0.95 }));
   plane.position.z = -0.05; plane.receiveShadow = true; plane.userData.bed = true;
   bed.add(plane);
   const minor = [], major = [];
@@ -1033,8 +1058,29 @@ function buildBed() {
   const border = lines([-w / 2, -d / 2, .02, w / 2, -d / 2, .02, w / 2, -d / 2, .02, w / 2, d / 2, .02, w / 2, d / 2, .02, -w / 2, d / 2, .02, -w / 2, d / 2, .02, -w / 2, -d / 2, .02], 0xf4645a, 1);
   bed.add(border);
   const axes = new THREE.AxesHelper(18); axes.position.set(-w / 2, -d / 2, 0.03); bed.add(axes);
+  addBedLogo(w, d);
   const sc = sun.shadow.camera, r = Math.max(w, d) * 0.75;
   sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.near = 1; sc.far = 1200; sc.updateProjectionMatrix();
+}
+
+/** Site edition branding: the business logo printed faintly in the middle of the build plate, like a printer's bed. */
+let bedLogoImg = null;
+function addBedLogo(w, d) {
+  const src = EDITION.bedLogo ?? EDITION.logo;
+  if (!src) return;
+  const place = img => {
+    const size = Math.min(w, d) * (EDITION.bedLogoSize ?? 0.42), px = 512;
+    const c = document.createElement('canvas'); c.width = c.height = px;
+    const g = c.getContext('2d');
+    g.beginPath(); g.arc(px / 2, px / 2, px / 2 - 4, 0, Math.PI * 2); g.clip(); // round, like the website's logo
+    g.drawImage(img, 0, 0, px, px);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: EDITION.bedLogoOpacity ?? 0.32, depthWrite: false }));
+    m.position.set(0, 0, 0.004); m.raycast = () => {}; m.renderOrder = -1; m.userData.bedLogo = true;
+    if (bedSize[0] === w && bedSize[1] === d) { bed.add(m); invalidate(); } // the bed may have changed while loading
+  };
+  if (bedLogoImg?.complete) return place(bedLogoImg);
+  bedLogoImg = new Image(); bedLogoImg.onload = () => place(bedLogoImg); bedLogoImg.src = src;
 }
 
 /* --- controls. Our pointer handler must be registered before OrbitControls/TransformControls. --- */
@@ -3541,6 +3587,9 @@ $('#modal').addEventListener('pointerdown', e => { if (e.target.id === 'modal') 
 
 /* --- sign-in screen, account menu, admin panel --- */
 let authTab = 'login', authResolve = null, authShownAt = performance.now(), authUsernames = false, authTsToken = null;
+// what the server said about itself (edition, username accounts, Turnstile…), remembered for when the sign-in
+// screen comes back later (e.g. a session ended mid-visit) so it never falls back to the email form
+let lastServerInfo = {};
 function updateAccountUI() {
   const on = serverMode && !!account;
   $('#acctWrap').hidden = !on;
@@ -3571,6 +3620,8 @@ $$('[data-auth-tab]').forEach(b => b.addEventListener('click', () => setAuthTab(
 function authError(msg) { const el = $('#authError'); el.textContent = msg; el.hidden = !msg; }
 function signedIn(me) {
   account = me;
+  applySeason(me.season);
+  lastServerInfo = { ...lastServerInfo, ...me, user: undefined };
   $('#authScreen').classList.add('hidden');
   updateAccountUI();
   if (authResolve) { const r = authResolve; authResolve = null; r(); }
@@ -3611,7 +3662,8 @@ function setupGoogle(clientId) {
   document.head.append(s);
 }
 /** Show the sign-in screen; resolves once signed in. */
-function showAuth(info = {}) {
+function showAuth(info = lastServerInfo) {
+  info = { ...lastServerInfo, ...info };
   $('#authScreen').classList.remove('hidden');
   $('#authRetry').hidden = true; $('#authForm').hidden = false;
   $$('.auth-tabs').forEach(t => { t.hidden = info.signup === false; });
@@ -3641,6 +3693,8 @@ async function initAccount() {
     catch (e) {
       if (e.status === 401) {
         serverMode = true;
+        lastServerInfo = { ...lastServerInfo, ...(e.data || {}) };
+        applySeason(e.data?.season);
         if (e.data?.limit) $('#authLimit').textContent = e.data.limit;
         await showAuth(e.data || {}); return;
       }
@@ -4992,4 +5046,4 @@ tween = null;
 if (state.objects.length) setTimeout(() => fitView(), 60);
 setSaveState(lastRaw ? (serverMode ? 'Saved to your account' : 'Saved in browser') : 'Not saved yet');
 requestAnimationFrame(loop);
-window.shapeyard = { state, sync, apply, groupSelection, setSelection, addFromPalette, get camera() { return camera; }, orbit, transform, pivot, selection, COMMANDS, distribute, meshes, geoVolume }; // handy for debugging in the console
+window.shapeyard = { state, sync, apply, groupSelection, setSelection, addFromPalette, get camera() { return camera; }, orbit, transform, pivot, applySeason, selection, COMMANDS, distribute, meshes, geoVolume }; // handy for debugging in the console

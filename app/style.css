@@ -522,3 +522,5 @@ body.placing #viewport canvas { cursor: copy; }
 .req-table .req-note { width: 100%; min-width: 140px; }
 .req-table select, .req-table input { background: var(--bg); color: var(--cream); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font: inherit; }
 body.mobile .send-btn span { display: inline !important; }
+/* seasonal drift layer over the 3D view (a site edition's theme gives it a picture) */
+.season-drift { position: absolute; inset: 0; pointer-events: none; z-index: 1; background-repeat: repeat; background-size: 360px 360px; }

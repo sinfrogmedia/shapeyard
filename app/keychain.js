@@ -110,6 +110,35 @@ function quantize(img, bg, k) {
   return { labels, palette: cent.map(c => c.map(v => Math.round(v))) };
 }
 
+/** Edge pixels that are a blend of the two colours on either side (grey between black and white) can sit
+ *  closest to some third colour (red) and leave a hairline of it along the edge. Give each such pixel to
+ *  whichever of the two neighbouring colours it's nearer instead. `bgRef` is the removed background colour. */
+function fixBlends(img, labels, palette, bgRef, w, h) {
+  const d = img.data, end = l => (l < 0 ? bgRef : palette[l]);
+  for (let pass = 0; pass < 2; pass++) {
+    const src = labels.slice();
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const p = x + y * w, L = src[p];
+      if (L < 0) continue;
+      const near = new Set();
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const q = src[p + dx + dy * w]; if (q !== L && (q >= 0 || bgRef)) near.add(q); }
+      if (near.size < 2) continue;
+      const o = p * 4, c = [d[o], d[o + 1], d[o + 2]], own = palette[L];
+      const ownD = Math.hypot(c[0] - own[0], c[1] - own[1], c[2] - own[2]);
+      let best = null;
+      const ns = [...near];
+      for (let i = 0; i < ns.length; i++) for (let j = i + 1; j < ns.length; j++) {
+        const A = end(ns[i]), B = end(ns[j]); if (!A || !B) continue;
+        const ab = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], LL = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2; if (LL < 40 * 40) continue;
+        const t = ((c[0] - A[0]) * ab[0] + (c[1] - A[1]) * ab[1] + (c[2] - A[2]) * ab[2]) / LL;
+        if (t < 0 || t > 1) continue;
+        const off = Math.hypot(c[0] - A[0] - t * ab[0], c[1] - A[1] - t * ab[1], c[2] - A[2] - t * ab[2]);
+        if (off < 40 && off < ownD && (!best || off < best.off)) best = { off, to: t < 0.5 ? ns[i] : ns[j] };
+      }
+      if (best) labels[p] = best.to;
+    }
+  }
+}
 /** Fold tiny specks (fewer than minPx pixels) into whatever surrounds them, then one majority smoothing pass. */
 function cleanup(labels, w, h, minPx, smooth) {
   const n = w * h;
@@ -382,6 +411,7 @@ export function analyze(img, opts) {
   const { width: w, height: h } = img;
   const bg = backgroundMask(img, opts.removeBg, opts.tolerance);
   const { labels, palette } = quantize(img, bg, opts.colors);
+  fixBlends(img, labels, palette, bg.ref, w, h);
   cleanup(labels, w, h, opts.specks, opts.smoothEdges);
   // art bounds and scale (px -> mm), from everything that isn't background
   let x0 = w, y0 = h, x1 = -1, y1 = -1;

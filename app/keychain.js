@@ -7,11 +7,12 @@ import * as THREE from 'three';
 
 /* ---------- 1. image -> pixels ---------- */
 /** Draw the image at a working size (long side `side` px) and return its pixels. */
-export function readImage(img, side = 640) {
+export function readImage(img, side = 1000) {
   const s = side / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
   const w = Math.max(8, Math.round((img.naturalWidth || img.width) * s)), h = Math.max(8, Math.round((img.naturalHeight || img.height) * s));
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
   g.drawImage(img, 0, 0, w, h);
   return g.getImageData(0, 0, w, h);
 }
@@ -246,7 +247,7 @@ function inside(pt, poly) {
 }
 /** Loops (pixel corners) -> THREE.Shapes in mm, y up, with holes matched to their outlines. */
 function loopsToShapes(loops, toMM, opts) {
-  return polysToShapes(loops.map(l => smoothLoop(simplify(l, opts.simplify), opts.smooth ? 2 : 0).map(toMM)), opts.minArea, opts.mirrored);
+  return polysToShapes(loops.map(l => smoothLoop(simplify(midsClosed(l), opts.simplify), opts.smooth ? 2 : 0).map(toMM)), opts.minArea, opts.mirrored);
 }
 /** Polygons in mm -> THREE.Shapes. `mirrored` (x flipped for face-down) swaps which way outer edges run. */
 function polysToShapes(polys, minArea, mirrored = false) {
@@ -269,6 +270,10 @@ function polysToShapes(polys, minArea, mirrored = false) {
 
 /* ---------- shared borders: neighbouring colours use exactly the same edge ---------- */
 const OUT = -32768, BASE = 1000;
+/** The pixel staircase's edge midpoints: they follow the real edge far better than the corners do. */
+const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+function midsClosed(p) { const q = []; for (let i = 0; i < p.length; i++) q.push(mid(p[i], p[(i + 1) % p.length])); return q; }
+function midsOpen(p) { if (p.length < 3) return p.slice(); const q = [p[0]]; for (let i = 0; i < p.length - 1; i++) q.push(mid(p[i], p[i + 1])); q.push(p[p.length - 1]); return q; }
 /** Douglas–Peucker on an open line, ends kept. */
 function simplifyOpen(pts, eps) {
   if (pts.length <= 2) return pts.slice();
@@ -326,8 +331,8 @@ function traceShared(map, w, h, regions, opts) {
     const rev = vk(c[1]) > vk(c[c.length - 1]);
     if (rev) c = [c[0], ...c.slice(1).reverse()];
     const key = `C${vk(c[0])}|${c.length}|${vk(c[c.length >> 1])}`;
-    let pr = cache.get(key); if (!pr) { pr = smoothLoop(simplify(c, opts.simplify), opts.smooth ? 2 : 0); cache.set(key, pr); }
-    return rev ? [pr[0], ...pr.slice(1).reverse()] : pr;
+    let pr = cache.get(key); if (!pr) { pr = smoothLoop(simplify(midsClosed(c), opts.simplify), opts.smooth ? 2 : 0); cache.set(key, pr); }
+    return rev ? pr.slice().reverse() : pr;
   };
   const out = new Map();
   for (const [key, test] of regions) {
@@ -349,7 +354,7 @@ function traceShared(map, w, h, regions, opts) {
         const canon = rev ? seg.slice().reverse() : seg;
         const ck = `${vk(canon[0])}|${vk(canon[canon.length - 1])}|${vk(canon[canon.length >> 1])}|${canon.length}`;
         let pr = cache.get(ck);
-        if (!pr) { pr = simplifyOpen(canon, opts.simplify); if (opts.smooth) pr = chaikinOpen(pr, 2); cache.set(ck, pr); }
+        if (!pr) { pr = simplifyOpen(midsOpen(canon), opts.simplify); if (opts.smooth) pr = chaikinOpen(pr, 2); cache.set(ck, pr); }
         const piece = rev ? pr.slice().reverse() : pr;
         for (let i = 0; i < piece.length - 1; i++) pts.push(piece[i]);
       }
@@ -361,49 +366,112 @@ function traceShared(map, w, h, regions, opts) {
 }
 
 /* ---------- thin lines: make them wide enough to print ---------- */
-/** Chamfer distance (px) from every pixel to the nearest pixel where src is 0 (src = 1 inside). */
-function distInside(src, w, h) {
-  const n = w * h, d = new Float32Array(n);
-  for (let p = 0; p < n; p++) d[p] = src[p] ? 1e9 : 0;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const p = x + y * w; if (!d[p]) continue; let v = d[p];
-    v = Math.min(v, x > 0 ? d[p - 1] + 1 : 1, y > 0 ? d[p - w] + 1 : 1, x > 0 && y > 0 ? d[p - w - 1] + 1.4142 : 1.4142, x < w - 1 && y > 0 ? d[p - w + 1] + 1.4142 : 1.4142);
-    d[p] = v;
-  }
-  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
-    const p = x + y * w; if (!d[p]) continue; let v = d[p];
-    v = Math.min(v, x < w - 1 ? d[p + 1] + 1 : 1, y < h - 1 ? d[p + w] + 1 : 1, x < w - 1 && y < h - 1 ? d[p + w + 1] + 1.4142 : 1.4142, x > 0 && y < h - 1 ? d[p + w - 1] + 1.4142 : 1.4142);
-    d[p] = v;
-  }
-  return d;
+/** Exact Euclidean distance transform (Felzenszwalb–Huttenlocher): distance from every pixel to the
+ *  nearest pixel where feature[p] is set. Gives round growth instead of octagon-shaped steps. */
+function edt(feature, w, h) {
+  const INF = 1e20, n = w * h, g = new Float64Array(n);
+  for (let p = 0; p < n; p++) g[p] = feature[p] ? 0 : INF;
+  const m = Math.max(w, h), f = new Float64Array(m), d = new Float64Array(m), v = new Int32Array(m), z = new Float64Array(m + 1);
+  const pass = (len) => {
+    let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+    for (let q = 1; q < len; q++) {
+      let s;
+      do { const r = v[k]; s = ((f[q] + q * q) - (f[r] + r * r)) / (2 * q - 2 * r); } while (s <= z[k] && --k >= 0);
+      k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; const r = v[k]; d[q] = (q - r) * (q - r) + f[r]; }
+  };
+  for (let x = 0; x < w; x++) { for (let y = 0; y < h; y++) f[y] = g[x + y * w]; pass(h); for (let y = 0; y < h; y++) g[x + y * w] = d[y]; }
+  for (let y = 0; y < h; y++) { for (let x = 0; x < w; x++) f[x] = g[x + y * w]; pass(w); for (let x = 0; x < w; x++) g[x + y * w] = d[x]; }
+  const out = new Float32Array(n); for (let p = 0; p < n; p++) out[p] = Math.sqrt(g[p]); return out;
 }
-/** Colour areas thinner than 2 × minHalf px (outlines, stitches) grow into the colour next to them,
- *  so the slicer can print them instead of breaking them up. The background is never covered. */
+/** Colour areas thinner than 2 × minHalf px (outlines, stitches) grow into the colour next to them, just
+ *  enough to reach that width, so the slicer prints them as solid lines. The background is never covered. */
 function thicken(labels, w, h, minHalf) {
   if (!(minHalf > 0.75)) return;
-  const n = w * h, r = Math.ceil(minHalf), ids = [...new Set(labels)].filter(l => l >= 0);
-  const info = ids.map(l => {
-    const m = new Uint8Array(n); for (let p = 0; p < n; p++) m[p] = labels[p] === l ? 1 : 0;
-    const d = distInside(m, w, h);
-    // local thickness: the deepest point within reach (square max filter, rows then columns)
-    const t1 = new Float32Array(n), t2 = new Float32Array(n);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let mx = 0; for (let k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++) mx = Math.max(mx, d[k + y * w]); t1[x + y * w] = mx; }
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let mx = 0; for (let k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++) mx = Math.max(mx, t1[x + k * w]); t2[x + y * w] = mx; }
-    const thin = new Uint8Array(n); let count = 0;
-    for (let p = 0; p < n; p++) if (m[p] && t2[p] < minHalf) { thin[p] = 1; count++; }
-    return { l, thin, count };
-  }).filter(o => o.count).sort((a, b) => b.count - a.count);
+  const n = w * h, ids = [...new Set(labels)].filter(l => l >= 0), plan = [];
+  for (const l of ids) {
+    const inside = new Uint8Array(n), outside = new Uint8Array(n);
+    for (let p = 0; p < n; p++) { if (labels[p] === l) inside[p] = 1; else outside[p] = 1; }
+    const dIn = edt(outside, w, h);                       // how deep each pixel sits inside the colour
+    const eroded = new Uint8Array(n); for (let p = 0; p < n; p++) eroded[p] = dIn[p] > minHalf ? 1 : 0;
+    const dEr = edt(eroded, w, h);
+    // thin = the parts a ball of the target width can't reach (morphological opening)
+    const thin = new Uint8Array(n), halves = [];
+    for (let p = 0; p < n; p++) if (inside[p] && dEr[p] > minHalf) thin[p] = 1;
+    // short thin bits sticking out of a thick part are brush flicks and stray hairs, not lines: remove them
+    // (growing them would turn them into spikes). Long thin parts, and thin bits on their own, are real lines.
+    const seen = new Uint8Array(n), stack = new Int32Array(n), drop = [];
+    for (let s = 0; s < n; s++) {
+      if (!thin[s] || seen[s]) continue;
+      const comp = []; let top = 0, touches = false, sum = 0; stack[top++] = s; seen[s] = 1;
+      while (top) {
+        const p = stack[--top]; comp.push(p); sum += dIn[p];
+        const x = p % w;
+        for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+          if (q < 0 || q >= n || !inside[q]) continue;
+          if (thin[q]) { if (!seen[q]) { seen[q] = 1; stack[top++] = q; } } else touches = true;
+        }
+      }
+      const length = comp.length / Math.max(1, 2 * sum / comp.length);
+      if (touches && length < 3 * minHalf) for (const p of comp) { thin[p] = 0; drop.push(p); }
+    }
+    if (drop.length) {
+      for (const p of drop) labels[p] = -32000; // pending: takes the colour next to it
+      let left = drop;
+      for (let pass = 0; left.length && pass < 4 * minHalf + 8; pass++) {
+        const next = [], set = [];
+        for (const p of left) {
+          const x = p % w; let to = null;
+          for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) if (q >= 0 && q < n && labels[q] !== l && labels[q] !== -32000) { to = labels[q]; break; }
+          if (to === null) next.push(p); else set.push([p, to]);
+        }
+        for (const [p, to] of set) labels[p] = to;
+        left = next;
+      }
+      for (const p of left) labels[p] = l;
+    }
+    for (let p = 0; p < n; p++) if (thin[p]) halves.push(dIn[p]);
+    if (!halves.length) continue;
+    halves.sort((x, y) => x - y);
+    const half = halves[Math.floor(halves.length * 0.9)];  // about half the line's width
+    const grow = Math.min(minHalf, Math.max(0.5, minHalf - half));
+    plan.push({ l, thin, count: halves.length, grow });
+  }
+  plan.sort((a, b) => b.count - a.count);
   const locked = new Uint8Array(n);
-  for (const { l, thin } of info) {
-    const notThin = new Uint8Array(n); for (let p = 0; p < n; p++) notThin[p] = thin[p] ? 0 : 1;
-    const reach = distInside(notThin, w, h); // distance to the nearest thin pixel
+  for (const { l, thin, grow } of plan) {
+    const dThin = edt(thin, w, h);
     for (let p = 0; p < n; p++) {
       if (thin[p]) { locked[p] = 1; continue; }
-      if (reach[p] <= r && labels[p] >= 0 && labels[p] !== l && !locked[p]) { labels[p] = l; locked[p] = 1; }
+      if (dThin[p] <= grow && labels[p] >= 0 && labels[p] !== l && !locked[p]) { labels[p] = l; locked[p] = 1; }
     }
   }
 }
-
+/** Round majority filter: each pixel takes the colour that fills most of a soft circle around it.
+ *  Rounds off pixel steps and wobble without the square bias of a 3×3 filter. */
+function smoothLabels(labels, w, h, sigma) {
+  if (!(sigma >= 0.6)) return;
+  const n = w * h, r = Math.ceil(sigma * 2.5), ker = new Float32Array(2 * r + 1);
+  for (let i = -r; i <= r; i++) ker[i + r] = Math.exp(-(i * i) / (2 * sigma * sigma));
+  const ids = [...new Set(labels)], best = new Float32Array(n).fill(-1), out = labels.slice();
+  const tmp = new Float32Array(n), acc = new Float32Array(n);
+  for (const l of ids) {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let s = 0; const row = y * w;
+      for (let i = -r; i <= r; i++) { const xx = x + i; if (xx >= 0 && xx < w && labels[row + xx] === l) s += ker[i + r]; }
+      tmp[row + x] = s;
+    }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      let s = 0;
+      for (let i = -r; i <= r; i++) { const yy = y + i; if (yy >= 0 && yy < h) s += ker[i + r] * tmp[x + yy * w]; }
+      acc[x + y * w] = s;
+    }
+    for (let p = 0; p < n; p++) if (acc[p] > best[p]) { best[p] = acc[p]; out[p] = l; }
+  }
+  labels.set(out);
+}
 /* ---------- 3. the whole pipeline ---------- */
 /** opts: colors, removeBg, tolerance, specks (px), smoothEdges, simplify (px), smooth, width (mm),
  *  base ('outline' | 'circle' | 'rounded' | 'none'), border, ring ('top' | 'left' | 'right' | 'none'), holeD, skip (Set of palette indexes) */
@@ -412,14 +480,19 @@ export function analyze(img, opts) {
   const bg = backgroundMask(img, opts.removeBg, opts.tolerance);
   const { labels, palette } = quantize(img, bg, opts.colors);
   fixBlends(img, labels, palette, bg.ref, w, h);
-  cleanup(labels, w, h, opts.specks, opts.smoothEdges);
+  // settings were tuned at 480 px: scale them with the working size so they mean the same thing
+  const k = Math.max(w, h) / 480;
+  cleanup(labels, w, h, Math.round(opts.specks * k * k), opts.smoothEdges);
+  if (opts.smoothEdges && k > 1.5) cleanup(labels, w, h, 0, true);
   // art bounds and scale (px -> mm), from everything that isn't background
   let x0 = w, y0 = h, x1 = -1, y1 = -1;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (labels[x + y * w] >= 0) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   if (x1 < 0) return { labels, palette, empty: true, w, h };
   const mmPerPx = opts.width / Math.max(1, x1 - x0 + 1);
   thicken(labels, w, h, (opts.minLine || 0) / 2 / mmPerPx);
-  return { labels, palette, w, h, box: [x0, y0, x1 + 1, y1 + 1], mmPerPx };
+  // about 0.12 mm of rounding: well under the thinnest line, so lines survive
+  if (opts.smoothEdges) smoothLabels(labels, w, h, Math.min(0.12 / mmPerPx, Math.max(0.6, (opts.minLine || 0.8) / mmPerPx / 5)));
+  return { labels, palette, w, h, box: [x0, y0, x1 + 1, y1 + 1], mmPerPx, scale: k };
 }
 /** Base plate mask on a padded grid (room for the border and the ring), with the ring hole cut out. */
 function baseMask(a, opts) {
@@ -507,7 +580,7 @@ export function buildKeychain(a, opts) {
   const regions = raised.map(l => [l, v => v === l]);
   if (B) regions.push(['base', v => v !== OUT]);          // the whole plate outline
   if (faceDown) regions.push(['face', v => v === BASE]);  // the plate's face layer around the colours
-  const traced = traceShared(map, W, H, regions, opts);
+  const traced = traceShared(map, W, H, regions, { ...opts, simplify: opts.simplify * (a.scale || 1) });
   const toMM = ([x, y]) => [sx * (x - pad - cxPx) * mmPerPx, -(y - pad - cyPx) * mmPerPx];
   const shapesOf = key => polysToShapes((traced.get(key) || []).map(l => l.map(toMM)), minArea, faceDown);
   const extrude = (shapes, depth, z) => { const g = new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false, curveSegments: 1 }); if (z) g.translate(0, 0, z); return g; };

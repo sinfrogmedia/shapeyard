@@ -717,7 +717,7 @@ function paletteObject(en) {
   if (en.dims) o.dims = [...en.dims];
   if (en.label !== SHAPES[en.type].label) o.name = en.label + (en.hole ? ' hole' : '');
   return o;
-}const GROUP_LABELS = { union: 'Group', intersect: 'Intersection', hull: 'Hull' };
+}const GROUP_LABELS = { union: 'Group', intersect: 'Intersection', hull: 'Hull', colors: 'Colour group' };
 /** Parts that get printed: not holes, not hidden, not measuring helpers like the ruler. */
 const printable = o => !o.hidden && !o.hole && !SHAPES[o.type]?.helper;
 const typeLabel = o => o.type === 'group' ? GROUP_LABELS[o.params?.mode || 'union'] : (SHAPES[o.type]?.label ?? o.type);
@@ -726,7 +726,8 @@ const typeLabel = o => o.type === 'group' ? GROUP_LABELS[o.params?.mode || 'unio
 const ATTRS = ['position', 'normal', 'uv'];
 function prep(g) {
   if (g.index) g = g.toNonIndexed();
-  for (const k of Object.keys(g.attributes)) if (!ATTRS.includes(k)) g.deleteAttribute(k);
+  // 'color' (per-part colours of a colour group) is kept too; the CSG engine just ignores it
+  for (const k of Object.keys(g.attributes)) if (!ATTRS.includes(k) && k !== 'color') g.deleteAttribute(k);
   if (!g.attributes.normal) g.computeVertexNormals();
   if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
   g.clearGroups();
@@ -815,6 +816,12 @@ function getRawGroup(children, mode = 'union') {
     if (seen.has(k)) return false;
     seen.add(k); return true;
   });
+  if (mode === 'colors') {
+    e = makeRawEntry(colorGroupGeo(parts));
+    rawGroupCache.set(key, e);
+    evictCaches();
+    return e;
+  }
   for (const c of parts) {
     const g = getGeometry(c);
     const b = new Brush(g);
@@ -837,6 +844,36 @@ function getRawGroup(children, mode = 'union') {
   return e;
 }
 function makeRawEntry(geo) { geo.computeBoundingBox(); return { geo, box: geo.boundingBox.clone() }; }
+/** A colour group keeps its parts side by side instead of merging them: no CSG for the solids (fast, and fine
+ *  for parts made to fit together, like a keychain's colours), and each part keeps its colour as vertex colours.
+ *  Holes in the group are still cut, from each part on its own. */
+function colorGroupGeo(parts) {
+  let hole = null;
+  const brushOf = c => {
+    const b = new Brush(getGeometry(c));
+    b.position.fromArray(c.pos); b.rotation.set(c.rot[0] * D2R, c.rot[1] * D2R, c.rot[2] * D2R); b.updateMatrixWorld();
+    return b;
+  };
+  for (const c of parts) if (c.hole) { const b = brushOf(c); hole = hole ? evaluator.evaluate(hole, b, ADDITION) : b; }
+  const pieces = [];
+  for (const c of parts) {
+    if (c.hole) continue;
+    const src = getGeometry(c);
+    let g;
+    if (hole) { const r = evaluator.evaluate(brushOf(c), hole, SUBTRACTION); g = prep(r.geometry.clone().applyMatrix4(r.matrixWorld)); }
+    else { const b = brushOf(c); g = src.clone().applyMatrix4(b.matrixWorld); }
+    if (!g.attributes.position.count) continue;
+    if (!g.attributes.color) {
+      const col = new THREE.Color(c.color), n = g.attributes.position.count, arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b; }
+      g.setAttribute('color', new THREE.Float32BufferAttribute(arr, 3));
+    }
+    for (const k of Object.keys(g.attributes)) if (!ATTRS.includes(k) && k !== 'color') g.deleteAttribute(k);
+    pieces.push(g);
+  }
+  if (!pieces.length) return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+  return pieces.length === 1 ? pieces[0] : mergeGeometries(pieces);
+}
 
 function evictCaches() {
   if (geoCache.size > 260) {
@@ -2323,9 +2360,12 @@ function styleMesh(mesh, o, selected, cutByHole = false) {
     mesh.renderOrder = 0; mesh.castShadow = true;
   }
   mat.emissive.set(alignMode && o.id === alignKey ? 0x5a4300 : selected ? 0x0c2148 : 0x000000); // key part glows gold
+  // a colour group carries each part's colour in the geometry
+  const vc = !o.hole && !!mesh.geometry?.attributes?.color;
+  if (vc) mat.color.set(0xffffff);
   const side = layer.on ? THREE.DoubleSide : THREE.FrontSide;
-  if (mat.side !== side || !!mat.clippingPlanes !== layer.on || wasTransparent !== mat.transparent) {
-    mat.side = side; mat.clippingPlanes = layer.on ? [clipPlane] : null; mat.needsUpdate = true;
+  if (mat.side !== side || !!mat.clippingPlanes !== layer.on || wasTransparent !== mat.transparent || mat.vertexColors !== vc) {
+    mat.side = side; mat.clippingPlanes = layer.on ? [clipPlane] : null; mat.vertexColors = vc; mat.needsUpdate = true;
   }
   let line = mesh.userData.edges;
   if (selected) {
@@ -2615,9 +2655,12 @@ function groupSelection(mode = 'union') {
   const min = mode === 'hull' ? 1 : 2;
   if (sel.length < min) return toast(`Select ${min === 1 ? 'at least one object' : 'two or more objects'} first`, 'warn');
   if (sel.some(o => o.locked)) return toast('Unlock objects first', 'warn');
-  if (mode !== 'union' && sel.every(o => o.hole)) return toast('Select at least one solid', 'warn');
+  if (mode !== 'union' && mode !== 'colors' && sel.every(o => o.hole)) return toast('Select at least one solid', 'warn');
+  // keychain parts are made to fit together exactly: merging them would lose their colours (and is very slow)
+  const auto = mode === 'union' && sel.some(o => o.params?.kc || /^Keychain (base|colour)/.test(o.name)) && new Set(sel.filter(o => !o.hole).map(o => o.color.toLowerCase())).size > 1;
+  if (auto) mode = 'colors';
   const g = makeGroup(sel, mode);
-  if (g) replaceObjects(sel, [g]);
+  if (g) { replaceObjects(sel, [g]); if (auto) toast('Grouped with each part keeping its colour'); }
 }
 
 /* --- one-click engrave / emboss: find the part the selection sits on (along its own up axis),
@@ -3081,22 +3124,53 @@ function zipStore(files, type) {
 function export3MF(onlySel) {
   const objs = state.objects.filter(o => printable(o) && (!onlySel || selection.has(o.id)));
   if (!objs.length) return toast(onlySel ? 'Select a solid object first' : 'Nothing to export: add a solid shape', 'warn');
-  const colors = [...new Set(objs.map(o => o.color.toUpperCase()))];
   const shift = new THREE.Matrix4().makeTranslation(bedSize[0] / 2, bedSize[1] / 2, 0); // 3MF origin = bed corner
+  // a colour group is split back into one piece per colour, kept together as parts of one object
+  const split = (geo) => {
+    const col = geo.attributes.color;
+    if (!col) return null;
+    const byHex = new Map(), pos = geo.attributes.position.array, c = new THREE.Color();
+    for (let i = 0; i < geo.attributes.position.count; i += 3) {
+      const hex = '#' + c.setRGB(col.getX(i), col.getY(i), col.getZ(i)).getHexString().toUpperCase();
+      if (!byHex.has(hex)) byHex.set(hex, []);
+      const a = byHex.get(hex); for (let k = 0; k < 9; k++) a.push(pos[i * 3 + k]);
+    }
+    return [...byHex].map(([hex, arr]) => ({ hex, geo: new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)) }));
+  };
+  const plan = objs.map(o => {
+    const m = meshes.get(o.id), pieces = split(m.geometry);
+    return { o, m, pieces: pieces || [{ hex: o.color.toUpperCase(), geo: m.geometry }] };
+  });
+  const colors = [...new Set(plan.flatMap(p => p.pieces.map(q => q.hex)))];
   const res = [], items = [];
-  objs.forEach((o, n) => {
-    const m = meshes.get(o.id);
-    let g = m.geometry.clone();
+  let nextId = 2;
+  const meshXml = (geo, M) => {
+    let g = geo.clone();
     for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k);
-    g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(shift, m.matrixWorld));
+    g.applyMatrix4(M);
     g = mergeVertices(g, 1e-4);
     const p = g.attributes.position.array, idx = g.index.array, v = [], t = [];
     for (let i = 0; i < p.length; i += 3) v.push(`<vertex x="${+p[i].toFixed(4)}" y="${+p[i + 1].toFixed(4)}" z="${+p[i + 2].toFixed(4)}"/>`);
     for (let i = 0; i < idx.length; i += 3) if (idx[i] !== idx[i + 1] && idx[i + 1] !== idx[i + 2] && idx[i] !== idx[i + 2]) t.push(`<triangle v1="${idx[i]}" v2="${idx[i + 1]}" v3="${idx[i + 2]}"/>`);
-    const id = n + 2;
-    res.push(`<object id="${id}" type="model" name="${esc(o.name)}" pid="1" pindex="${colors.indexOf(o.color.toUpperCase())}"><mesh><vertices>${v.join('')}</vertices><triangles>${t.join('')}</triangles></mesh></object>`);
+    return `<mesh><vertices>${v.join('')}</vertices><triangles>${t.join('')}</triangles></mesh>`;
+  };
+  for (const { o, m, pieces } of plan) {
+    const M = new THREE.Matrix4().multiplyMatrices(shift, m.matrixWorld);
+    if (pieces.length === 1) {
+      const id = nextId++;
+      res.push(`<object id="${id}" type="model" name="${esc(o.name)}" pid="1" pindex="${colors.indexOf(pieces[0].hex)}">${meshXml(pieces[0].geo, M)}</object>`);
+      items.push(`<item objectid="${id}"/>`);
+      continue;
+    }
+    const ids = pieces.map((q, i) => {
+      const id = nextId++;
+      res.push(`<object id="${id}" type="model" name="${esc(o.name)} colour ${i + 1}" pid="1" pindex="${colors.indexOf(q.hex)}">${meshXml(q.geo, M)}</object>`);
+      return id;
+    });
+    const id = nextId++;
+    res.push(`<object id="${id}" type="model" name="${esc(o.name)}"><components>${ids.map(i => `<component objectid="${i}"/>`).join('')}</components></object>`);
     items.push(`<item objectid="${id}"/>`);
-  });
+  }
   const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">` +
     `<metadata name="Application">Shapeyard</metadata><metadata name="Title">${esc(state.name)}</metadata><resources>` +
     `<basematerials id="1">${colors.map((c, i) => `<base name="Colour ${i + 1}" displaycolor="${c}FF"/>`).join('')}</basematerials>` +
@@ -3223,6 +3297,7 @@ async function import3MF(file) {
       const W = M.clone().multiply(S), vs = [], v = new V3();
       for (const ve of tagsNS(mesh, 'vertex')) { v.set(+ve.getAttribute('x'), +ve.getAttribute('y'), +ve.getAttribute('z')).applyMatrix4(W); vs.push(v.x, v.y, v.z); }
       let triCol = null;
+      const from = out.pos.length;
       for (const t of tagsNS(mesh, 'triangle')) {
         const a = +t.getAttribute('v1') * 3, b = +t.getAttribute('v2') * 3, c = +t.getAttribute('v3') * 3;
         if (a + 2 >= vs.length || b + 2 >= vs.length || c + 2 >= vs.length) continue;
@@ -3230,6 +3305,7 @@ async function import3MF(file) {
         if (!triCol && !col) { const tp = t.getAttribute('pid'); if (tp) triCol = doc.colors.get(tp)?.[+(t.getAttribute('p1') || 0)] || null; }
       }
       if (!out.color) out.color = col || triCol;
+      if (out.pos.length > from) out.segs.push({ from, to: out.pos.length, color: col || triCol || null });
     }
     for (const comps of [...el.children].filter(c => c.localName === 'components'))
       for (const c of comps.children) {
@@ -3243,7 +3319,7 @@ async function import3MF(file) {
   const build = tagsNS(rootDoc.xml, 'build')[0];
   const items = build ? [...tagsNS(build, 'item')] : [];
   for (const it of items) {
-    const out = { pos: [], color: null };
+    const out = { pos: [], color: null, segs: [] };
     const id = it.getAttribute('objectid');
     const path = attrLocal(it, 'path');
     await collect(path ? await loadDoc(path) : rootDoc, id, m3mf(it.getAttribute('transform')), out, 0, null);
@@ -3263,6 +3339,21 @@ async function import3MF(file) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(p.pos, 3));
     const b = boxes[i];
     const pos = [(b.min.x + b.max.x) / 2 + shift.x, (b.min.y + b.max.y) / 2 + shift.y, b.min.z + shift.z];
+    // one object whose parts have different colours (a multi-colour keychain, a painted Bambu part):
+    // bring it in as a colour group so the colours survive
+    const cols = [...new Set(p.segs.map(s => s.color).filter(Boolean))];
+    if (cols.length > 1) {
+      const subs = cols.map(c => {
+        const arr = []; for (const s of p.segs) if (s.color === c) for (let k = s.from; k < s.to; k++) arr.push(p.pos[k]);
+        const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3)); sg.computeBoundingBox();
+        const sb = sg.boundingBox;
+        return addImported(sg, file.name, { batch: true, color: c, name: p.name, pos: [(sb.min.x + sb.max.x) / 2 + shift.x, (sb.min.y + sb.max.y) / 2 + shift.y, sb.min.z + shift.z] });
+      }).filter(Boolean);
+      const grp = subs.length > 1 ? makeGroup(subs, 'colors', p.name) : null;
+      state.objects = state.objects.filter(x => !subs.includes(x) || !grp);
+      if (grp) { state.objects.push(grp); added.push(grp); } else added.push(...subs);
+      return;
+    }
     const o = addImported(g, file.name, { batch: true, pos, color: p.color, name: p.name });
     if (o) added.push(o);
   });
@@ -3791,6 +3882,7 @@ function openKeychainTool() {
       const g = pt.geometry.index ? pt.geometry.toNonIndexed() : pt.geometry;
       g.computeBoundingBox(); const b = g.boundingBox;
       const o = addImported(g, pt.name, { batch: true, name: pt.name, color: pt.color, pos: [tx + (b.min.x + b.max.x) / 2, ty + (b.min.y + b.max.y) / 2, b.min.z] });
+      if (o) o.params.kc = 1; // Group keeps a keychain's colours
       if (o) added.push(o);
     }
     selection.clear(); added.forEach(o => selection.add(o.id));
@@ -3806,7 +3898,7 @@ const COMMANDS = {  designs: openModal, closeModal, undo, redo, keychain: openKe
   signOut, changePassword, adminPanel: openAdmin, closeAdmin: () => $('#adminModal').classList.add('hidden'),
   copy: copySelection, paste, duplicate: () => duplicateSelection(true), delete: deleteSelection,
   group: () => groupSelection(), ungroup: ungroupSelection,
-  intersect: () => groupSelection('intersect'), hull: () => groupSelection('hull'),
+  intersect: () => groupSelection('intersect'), hull: () => groupSelection('hull'), groupColors: () => groupSelection('colors'),
   hollow: hollowSelection, split: splitSelection, pattern: patternSelection, scalePct: scaleSelection, lid: makeLid,
   engrave: () => engraveSelection('engrave'), emboss: () => engraveSelection('emboss'),
   cmdk: () => openCmdk(),
@@ -3881,7 +3973,7 @@ function showContextMenu(x, y) {
   const anyGroup = sel.some(o => o.type === 'group');
   m.innerHTML = n ? `<div class="ctx-label">${n === 1 ? esc(sel[0].name) : n + ' objects'}</div>
       ${it('duplicate', 'Duplicate')}${it('hole', sel.every(o => o.hole) ? 'Make solid' : 'Make hole')}
-      ${it('group', 'Group', n > 1)}${it('ungroup', 'Ungroup', anyGroup)}${it('intersect', 'Intersect', n > 1)}${it('hull', 'Hull')}
+      ${it('group', 'Group', n > 1)}${it('groupColors', 'Group, keep colours', n > 1)}${it('ungroup', 'Ungroup', anyGroup)}${it('intersect', 'Intersect', n > 1)}${it('hull', 'Hull')}
       <hr>${it('hollow', 'Hollow…', n === 1)}${it('split', 'Split…', n === 1)}${it('pattern', 'Pattern…')}${it('scalePct', 'Scale by percent…')}${it('lid', 'Make lid…', n === 1)}${it('engrave', 'Engrave into the part below', n === 1)}${it('emboss', 'Emboss onto the part below', n === 1)}
       <hr>${it('mirrorX', 'Mirror X')}${it('mirrorY', 'Mirror Y')}${it('drop', 'Drop to bed')}${it('hide', 'Hide')}${it('lock', sel.every(o => o.locked) ? 'Unlock' : 'Lock')}
       <hr>${it('delete', 'Delete')}`
@@ -3914,6 +4006,7 @@ function commandList() {
     { name: 'Workplane on a face', key: 'W', run: () => setTool('workplane') }, { name: 'Reset workplane to bed', run: () => { resetWorkplane(); scheduleSave(); } },
     { name: 'Ruler / measure', key: 'R', run: () => setTool('measure') }, { name: 'Select tool', key: 'V', run: () => setTool('select') },
     { name: 'Group', key: 'Ctrl+G', run: () => groupSelection(), when: sel }, { name: 'Ungroup', key: 'Ctrl+Shift+G', run: ungroupSelection, when: sel },
+    { name: 'Group, keep colours', run: () => groupSelection('colors'), when: sel },
     { name: 'Intersect', run: () => groupSelection('intersect'), when: sel }, { name: 'Hull (convex skin)', run: () => groupSelection('hull'), when: sel },
     { name: 'Hollow / shell…', run: hollowSelection, when: sel }, { name: 'Split with a plane…', run: splitSelection, when: sel },
     { name: 'Pattern / array…', run: patternSelection, when: sel }, { name: 'Scale by percent…', run: scaleSelection, when: sel },

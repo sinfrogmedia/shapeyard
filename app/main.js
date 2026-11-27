@@ -2495,6 +2495,20 @@ function redo() {
 function overlaps(o, x, y) {
   return state.objects.some(e => Math.abs(e.pos[0] - x) < (e.dims[0] + o.dims[0]) / 2 && Math.abs(e.pos[1] - y) < (e.dims[1] + o.dims[1]) / 2 && !e.hidden);
 }
+/** A free spot for a new part: spiral out from (x0, y0) and keep it on the bed if there's room,
+ *  otherwise line it up beside the others as before. */
+function freeSpot(o, x0, y0) {
+  const [w, d] = bedSize, hw = o.dims[0] / 2, hd = o.dims[1] / 2, step = Math.max(5, Math.min(o.dims[0], o.dims[1]) / 2 + 2);
+  const onBed = (x, y) => x - hw >= -w / 2 && x + hw <= w / 2 && y - hd >= -d / 2 && y + hd <= d / 2;
+  if (!overlaps(o, x0, y0) && onBed(x0, y0)) return [x0, y0];
+  for (let r = 1; r <= 40; r++) for (let i = -r; i <= r; i++) for (const [dx, dy] of [[i, -r], [i, r], [-r, i], [r, i]]) {
+    const x = snapV(x0 + dx * step), y = snapV(y0 + dy * step);
+    if (onBed(x, y) && !overlaps(o, x, y)) return [x, y];
+  }
+  let x = x0, tries = 0;
+  while (overlaps(o, x, y0) && tries++ < 24) x = snapV(x + o.dims[0] + 5);
+  return [x, y0];
+}
 function numberName(o) {
   const n = state.objects.filter(x => x.type === o.type && x.hole === o.hole).length;
   if (n) o.name += ' ' + (n + 1);
@@ -2509,8 +2523,7 @@ function addFromPalette(key, point) {
   if (point) placeOnWp(o, snapV(point.x), snapV(point.y));
   else if (wp.custom) placeOnWp(o, 0, 0);
   else {
-    let x = snapV(orbit.target.x), y = snapV(orbit.target.y), tries = 0;
-    while (overlaps(o, x, y) && tries++ < 24) x = snapV(x + o.dims[0] + 5);
+    const [x, y] = freeSpot(o, snapV(orbit.target.x), snapV(orbit.target.y));
     o.pos = [x, y, 0];
   }
   state.objects.push(o);

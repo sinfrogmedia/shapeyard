@@ -69,57 +69,9 @@ const ICONS = {
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
   wand: '<path d="m4 20 11-11"/><path d="m14 4 1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/><path d="M19 13l.5 1 1 .5-1 .5-.5 1-.5-1-1-.5 1-.5z"/>',
-  send: '<path d="M21 3 10 14"/><path d="M21 3 14.5 21l-4.5-7-7-4.5z"/>',
-  ticket: '<path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4z"/><path d="M14 6v12" stroke-dasharray="2 2"/>',
 };
 const icon = name => `<svg class="i" viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
-
-/* =====================================================================
-   Edition: the same app can run as a themed "site edition" (for example a kids' design lab on a
-   business website). It reads edition/edition.json and edition/theme.css, which the site mounts next
-   to the app; the normal edition ships an empty {}. Fixes to the app reach every edition.
-   ===================================================================== */
-const BUILD = '__BUILD__';
-const EDITION = await fetch('edition/edition.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : {})).catch(() => ({}));
-if (EDITION.logo && !/[?]/.test(EDITION.logo)) EDITION.logo += '?v=' + BUILD;
-const NO_EXPORT = EDITION.export === false, NO_IMPORT = EDITION.import === false;
-(function applyEdition() {
-  if (EDITION.title) document.title = EDITION.title;
-  if (EDITION.brand) $('.brand-name').textContent = EDITION.brand;
-  if (EDITION.logo) $('.brand .mark').innerHTML = `<img src="${esc(EDITION.logo)}" alt="">`;
-  if (EDITION.id) document.body.classList.add('edition-' + String(EDITION.id).replace(/[^a-z0-9-]/gi, ''));
-  if (EDITION.sendLabel) $$('[data-send-label]').forEach(el => { el.textContent = EDITION.sendLabel; });
-  if (NO_EXPORT) $('#exportMenu')?.closest('.menu-wrap')?.remove();
-  if (NO_IMPORT) $$('[data-cmd="import"]').forEach(b => b.remove());
-})();
 $$('[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)));
-/** A colour from the theme's CSS variables (so editions and seasons can recolour the 3D view and the plate). */
-function cssColor(name, fallback) { const v = getComputedStyle(document.body).getPropertyValue(name).trim(); return /^#[0-9a-f]{3,8}$|^rgb/i.test(v) ? v : fallback; }
-/** Wording the website's admin set for the lab (send note, ticket text) wins over edition.json. */
-function mergeSiteText(text) { for (const [k, v] of Object.entries(text || {})) if (typeof v === 'string' && v.trim()) EDITION[k] = v; }
-/** Follow the website's seasonal theme (winter, Thanksgiving, New Year…): a body class, its greeting, and the 3D colours. */
-let currentSeason = null;
-function applySeason(season) {
-  const th = season?.theme && season.theme !== 'default' ? String(season.theme).replace(/[^a-z0-9-]/gi, '') : null;
-  if (th === currentSeason) return;
-  [...document.body.classList].filter(c => c.startsWith('season-')).forEach(c => document.body.classList.remove(c));
-  if (th) document.body.classList.add('season-' + th);
-  currentSeason = th;
-  // a layer over the 3D view for the theme's drifting flakes / leaves / confetti (clicks pass through)
-  let drift = $('#seasonDrift');
-  if (th && !drift) { drift = document.createElement('div'); drift.id = 'seasonDrift'; drift.className = 'season-drift'; drift.setAttribute('aria-hidden', 'true'); $('#viewport').append(drift); }
-  else if (!th) drift?.remove();
-  let hello = $('#seasonHello');
-  if (th && season.hello) {
-    if (!hello) { hello = document.createElement('span'); hello.id = 'seasonHello'; hello.className = 'season-hello'; $('.brand')?.after(hello); }
-    hello.textContent = season.hello;
-  } else hello?.remove();
-  // recolour the 3D view to match
-  if (typeof scene !== 'undefined') {
-    scene.background = new THREE.Color(cssColor('--scene-bg', '#1d3961'));
-    buildBed(); invalidate();
-  }
-}
 
 function toast(msg, kind = 'info') {
   const t = document.createElement('div');
@@ -1008,7 +960,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(cssColor('--scene-bg', '#1d3961'));
+scene.background = new THREE.Color(0x1d3961);
 const perspCam = new THREE.PerspectiveCamera(38, 1, 0.5, 6000);
 perspCam.up.set(0, 0, 1);
 perspCam.position.set(220, -280, 230);
@@ -1048,7 +1000,7 @@ let bedSize = [256, 256];
 function buildBed() {
   const [w, d] = bedSize = BEDS[state.settings.bed] || BEDS['256x256'];
   bed.children.slice().forEach(c => { bed.remove(c); c.geometry?.dispose(); c.material?.dispose(); });
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color: new THREE.Color(cssColor('--bed', '#2b5590')), roughness: 0.95 }));
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshStandardMaterial({ color: 0x2b5590, roughness: 0.95 }));
   plane.position.z = -0.05; plane.receiveShadow = true; plane.userData.bed = true;
   bed.add(plane);
   const minor = [], major = [];
@@ -1062,29 +1014,8 @@ function buildBed() {
   const border = lines([-w / 2, -d / 2, .02, w / 2, -d / 2, .02, w / 2, -d / 2, .02, w / 2, d / 2, .02, w / 2, d / 2, .02, -w / 2, d / 2, .02, -w / 2, d / 2, .02, -w / 2, -d / 2, .02], 0xf4645a, 1);
   bed.add(border);
   const axes = new THREE.AxesHelper(18); axes.position.set(-w / 2, -d / 2, 0.03); bed.add(axes);
-  addBedLogo(w, d);
   const sc = sun.shadow.camera, r = Math.max(w, d) * 0.75;
   sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.near = 1; sc.far = 1200; sc.updateProjectionMatrix();
-}
-
-/** Site edition branding: the business logo printed faintly in the middle of the build plate, like a printer's bed. */
-let bedLogoImg = null;
-function addBedLogo(w, d) {
-  const src = EDITION.bedLogo ?? EDITION.logo;
-  if (!src) return;
-  const place = img => {
-    const size = Math.min(w, d) * (EDITION.bedLogoSize ?? 0.42), px = 512;
-    const c = document.createElement('canvas'); c.width = c.height = px;
-    const g = c.getContext('2d');
-    g.beginPath(); g.arc(px / 2, px / 2, px / 2 - 4, 0, Math.PI * 2); g.clip(); // round, like the website's logo
-    g.drawImage(img, 0, 0, px, px);
-    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: EDITION.bedLogoOpacity ?? 0.32, depthWrite: false }));
-    m.position.set(0, 0, 0.004); m.raycast = () => {}; m.renderOrder = -1; m.userData.bedLogo = true;
-    if (bedSize[0] === w && bedSize[1] === d) { bed.add(m); invalidate(); } // the bed may have changed while loading
-  };
-  if (bedLogoImg?.complete) return place(bedLogoImg);
-  bedLogoImg = new Image(); bedLogoImg.onload = () => place(bedLogoImg); bedLogoImg.src = src;
 }
 
 /* --- controls. Our pointer handler must be registered before OrbitControls/TransformControls. --- */
@@ -3113,14 +3044,12 @@ function buildExportGroup(onlySel) {
   return g;
 }
 function exportSTL(onlySel) {
-  if (NO_EXPORT) return;
   const g = buildExportGroup(onlySel); if (!g) return;
   const dv = new STLExporter().parse(g, { binary: true });
   download(new Blob([dv], { type: 'model/stl' }), slug(state.name) + '.stl');
   toast('STL exported');
 }
 function exportOBJ() {
-  if (NO_EXPORT) return;
   const g = buildExportGroup(false); if (!g) return;
   download(new OBJExporter().parse(g), slug(state.name) + '.obj', 'text/plain');
   toast('OBJ exported');
@@ -3149,16 +3078,8 @@ function zipStore(files, type) {
   return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type });
 }
 function export3MF(onlySel) {
-  if (NO_EXPORT) return;
   const objs = state.objects.filter(o => printable(o) && (!onlySel || selection.has(o.id)));
   if (!objs.length) return toast(onlySel ? 'Select a solid object first' : 'Nothing to export: add a solid shape', 'warn');
-  const blob = build3MF(objs, state.name);
-  download(blob, slug(state.name) + '.3mf');
-  toast('3MF exported');
-  return blob;
-}
-/** 3MF (zip + XML): one object per part, colours as base materials, origin at the bed corner. */
-function build3MF(objs, title = state.name) {
   const colors = [...new Set(objs.map(o => o.color.toUpperCase()))];
   const shift = new THREE.Matrix4().makeTranslation(bedSize[0] / 2, bedSize[1] / 2, 0); // 3MF origin = bed corner
   const res = [], items = [];
@@ -3176,7 +3097,7 @@ function build3MF(objs, title = state.name) {
     items.push(`<item objectid="${id}"/>`);
   });
   const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">` +
-    `<metadata name="Application">Shapeyard</metadata><metadata name="Title">${esc(title)}</metadata><resources>` +
+    `<metadata name="Application">Shapeyard</metadata><metadata name="Title">${esc(state.name)}</metadata><resources>` +
     `<basematerials id="1">${colors.map((c, i) => `<base name="Colour ${i + 1}" displaycolor="${c}FF"/>`).join('')}</basematerials>` +
     res.join('') + `</resources><build>${items.join('')}</build></model>`;
   const enc = new TextEncoder();
@@ -3185,6 +3106,8 @@ function build3MF(objs, title = state.name) {
     { name: '_rels/.rels', data: enc.encode('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>') },
     { name: '3D/3dmodel.model', data: enc.encode(model) },
   ], 'model/3mf');
+  download(blob, slug(state.name) + '.3mf');
+  toast('3MF exported');
   return blob;
 }
 function serialize() {
@@ -3195,7 +3118,6 @@ function serialize() {
   return { format: 'shapeyard', version: 1, id: state.id, name: state.name, objects: state.objects, blobs, settings: state.settings, workplane: state.workplane || null };
 }
 function saveFile() {
-  if (NO_EXPORT) return;
   download(JSON.stringify(serialize()), slug(state.name) + '.shapeyard.json', 'application/json');
   toast('Design file saved');
 }
@@ -3517,7 +3439,7 @@ function renderDesigns() {
   const list = serverMode ? remoteList : listDesigns();
   const local = serverMode ? listDesigns() : [];
   $('#designsNote').innerHTML = serverMode
-    ? `Saved to your account automatically · <b>${quotaText()}</b>.${NO_EXPORT ? ' Come back any time to keep working on them.' : ' Use “Save design file” to keep a copy elsewhere.'}`
+    ? `Saved to your account automatically · <b>${quotaText()}</b>. Use “Save design file” to keep a copy elsewhere.`
     : 'Designs are saved in this browser automatically. Use “Save design file” to keep a copy elsewhere.';
   const grid = $('#designsGrid');
   grid.innerHTML = (local.length ? `<div class="dcard banner"><strong>${local.length} design${local.length > 1 ? 's' : ''} saved in this browser</strong>
@@ -3590,33 +3512,24 @@ function closeModal() { $('#modal').classList.add('hidden'); }
 $('#modal').addEventListener('pointerdown', e => { if (e.target.id === 'modal') closeModal(); });
 
 /* --- sign-in screen, account menu, admin panel --- */
-let authTab = 'login', authResolve = null, authShownAt = performance.now(), authUsernames = false, authTsToken = null;
-// what the server said about itself (edition, username accounts, Turnstile…), remembered for when the sign-in
-// screen comes back later (e.g. a session ended mid-visit) so it never falls back to the email form
-let lastServerInfo = {};
+let authTab = 'login', authResolve = null;
 function updateAccountUI() {
   const on = serverMode && !!account;
   $('#acctWrap').hidden = !on;
   if (!on) return;
   const u = account.user;
-  const handle = u.email || u.username || '';
-  $('#acctInitial').textContent = (u.name || handle).trim()[0]?.toUpperCase() || '?';
-  $('#acctName').textContent = u.name || handle;
-  $('#acctEmail').textContent = (account.accounts === 'username' ? 'username: ' + handle : handle) + (u.admin ? ' · admin' : '');
+  $('#acctInitial').textContent = (u.name || u.email).trim()[0]?.toUpperCase() || '?';
+  $('#acctName').textContent = u.name || u.email;
+  $('#acctEmail').textContent = u.email + (u.admin ? ' · admin' : '');
   $('#acctQuota').textContent = quotaText();
   $('#acctQuota').classList.toggle('full', atLimit());
   $('#adminBtn').hidden = !u.admin;
-  // print requests ("send it to be printed" with a MAKE-#### ticket)
-  $('#sendBtn').hidden = !account.requests;
-  $('#ticketsBtn').hidden = !account.requests;
-  $('#adminReqBtn').hidden = !(account.requests && u.admin);
 }
 function setAuthTab(tab) {
   authTab = tab;
   $$('[data-auth-tab]').forEach(b => b.classList.toggle('on', b.dataset.authTab === tab));
   $('#authScreen').classList.toggle('register', tab === 'register');
   $('#authSubmit').textContent = tab === 'register' ? 'Create account' : 'Sign in';
-  authShownAt = performance.now();
   $('#authForm [name=password]').autocomplete = tab === 'register' ? 'new-password' : 'current-password';
   $('#authError').hidden = true;
 }
@@ -3624,8 +3537,6 @@ $$('[data-auth-tab]').forEach(b => b.addEventListener('click', () => setAuthTab(
 function authError(msg) { const el = $('#authError'); el.textContent = msg; el.hidden = !msg; }
 function signedIn(me) {
   account = me;
-  applySeason(me.season); mergeSiteText(me.text);
-  lastServerInfo = { ...lastServerInfo, ...me, user: undefined };
   $('#authScreen').classList.add('hidden');
   updateAccountUI();
   if (authResolve) { const r = authResolve; authResolve = null; r(); }
@@ -3633,19 +3544,13 @@ function signedIn(me) {
 $('#authForm').addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, btn = $('#authSubmit');
-  const id = f.email.value.trim();
-  const body = authUsernames ? { username: id, password: f.password.value } : { email: id, password: f.password.value };
-  if (authTab === 'register' && !authUsernames) body.name = f.name.value.trim();
-  if (!id || !body.password) return authError(authUsernames ? 'Enter your username and password' : 'Enter your email and password');
+  const body = { email: f.email.value.trim(), password: f.password.value };
+  if (authTab === 'register') body.name = f.name.value.trim();
+  if (!body.email || !body.password) return authError('Enter your email and password');
   if (authTab === 'register' && body.password.length < 8) return authError('Use a password of at least 8 characters');
-  if (authTab === 'register') {
-    body.website = f.website.value; body.t = Math.round(performance.now() - authShownAt); // bot checks
-    if (authTsToken === false) return authError('Please finish the “I’m human” check first');
-    if (authTsToken) body.turnstile = authTsToken;
-  }
   btn.disabled = true; authError('');
   try { signedIn(await api('POST', authTab === 'register' ? 'auth/register' : 'auth/login', body)); f.password.value = ''; }
-  catch (err) { authError(err.message); if (authTsToken) { window.turnstile?.reset(); authTsToken = false; } }
+  catch (err) { authError(err.message); }
   finally { btn.disabled = false; }
 });
 let googleReady = false;
@@ -3666,28 +3571,13 @@ function setupGoogle(clientId) {
   document.head.append(s);
 }
 /** Show the sign-in screen; resolves once signed in. */
-function showAuth(info = lastServerInfo) {
-  info = { ...lastServerInfo, ...info };
+function showAuth(info = {}) {
   $('#authScreen').classList.remove('hidden');
   $('#authRetry').hidden = true; $('#authForm').hidden = false;
   $$('.auth-tabs').forEach(t => { t.hidden = info.signup === false; });
   if (info.signup === false) setAuthTab('login');
   setupGoogle(info.google);
-  // kids / site edition: a made-up username, never an email, and say plainly that nothing personal is kept
-  authUsernames = info.accounts === 'username';
-  $('#authScreen').classList.toggle('usernames', authUsernames);
-  const idIn = $('#authForm [name=email]');
-  idIn.type = authUsernames ? 'text' : 'email';
-  idIn.autocomplete = authUsernames ? 'username' : 'email';
-  idIn.placeholder = authUsernames ? 'Make one up, like BlueDragon7' : '';
-  idIn.maxLength = authUsernames ? 24 : 320;
-  $('#authIdLabel').textContent = authUsernames ? 'Username' : 'Email';
-  if (EDITION.privacyNote) $('#authPrivacy').innerHTML = EDITION.privacyNote;
-  if (EDITION.title) $('.auth-brand h1').textContent = EDITION.brand || EDITION.title;
-  if (EDITION.logo) $('.auth-logo').innerHTML = `<img src="${esc(EDITION.logo)}" alt="">`;
-  if (info.turnstile) { authTsToken = false; renderTurnstile($('#authTurnstile'), info.turnstile, tok => { authTsToken = tok; }); }
-  authShownAt = performance.now();
-  setTimeout(() => idIn.focus(), 50);
+  setTimeout(() => $('#authForm [name=email]').focus(), 50);
   return new Promise(r => { authResolve = r; });
 }
 $('#authLimit').textContent = 20;
@@ -3697,8 +3587,6 @@ async function initAccount() {
     catch (e) {
       if (e.status === 401) {
         serverMode = true;
-        lastServerInfo = { ...lastServerInfo, ...(e.data || {}) };
-        applySeason(e.data?.season); mergeSiteText(e.data?.text);
         if (e.data?.limit) $('#authLimit').textContent = e.data.limit;
         await showAuth(e.data || {}); return;
       }
@@ -3772,215 +3660,12 @@ $('#adminRows').addEventListener('click', async e => {
   }
 });
 $('#adminModal').addEventListener('pointerdown', e => { if (e.target.id === 'adminModal') $('#adminModal').classList.add('hidden'); });
-/* =====================================================================
-   Print requests: "send it to be printed" gives a MAKE-#### ticket (an image to save or print) that the
-   maker sees in Admin → Print requests, with the design file named the same (MAKE-####.3mf).
-   Nothing is paid or printed online: the ticket is brought to the maker or sent to them in person/Facebook.
-   ===================================================================== */
-let turnstileLoading = null;
-/** Cloudflare Turnstile "I'm human" check, loaded only when the server has it switched on. */
-function renderTurnstile(el, siteKey, onToken) {
-  if (!el || !siteKey) return;
-  turnstileLoading ||= new Promise((ok, bad) => {
-    const s = document.createElement('script');
-    s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; s.async = true;
-    s.onload = ok; s.onerror = bad; document.head.append(s);
-  });
-  turnstileLoading.then(() => {
-    el.innerHTML = '';
-    window.turnstile.render(el, { sitekey: siteKey, theme: 'dark', callback: onToken, 'expired-callback': () => onToken(false) });
-  }).catch(() => { el.textContent = 'Couldn’t load the “I’m human” check. Please reload the page.'; });
-}
-const blobToBase64 = blob => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = bad; r.readAsDataURL(blob); });
-const cssVar = (name, fb) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
-const sendLabel = () => EDITION.sendLabel || 'Send to be printed';
-const REQ_STATUS = {
-  new: 'Sent! Bring or send us your ticket', talked: 'We’ve talked about it', printing: 'Being printed!',
-  ready: 'Ready to pick up!', done: 'Picked up', cancelled: 'Cancelled',
-};
-
-async function sendPrint() {
-  if (!account?.requests) return;
-  const objs = state.objects.filter(printable);
-  if (!objs.length) return toast('Add something to your design first!', 'warn');
-  setSelection([]);
-  await saveNow();
-  const thumb = captureThumb(), opened = performance.now();
-  let tsToken = account.turnstile ? false : null;
-  openDialog({
-    title: sendLabel(),
-    ok: 'Send it!',
-    body: `<div class="send-preview"><img src="${thumb}" alt=""></div>
-      <label class="dlg-f"><span>Give your creation a name</span><input name="name" type="text" maxlength="60" value="${esc(state.name === 'Untitled design' ? '' : state.name)}" placeholder="My awesome thing"></label>
-      <p class="muted small">${esc(EDITION.sendNote || 'You’ll get a ticket with a code. Bring it to us or send it to us, and we’ll make your design for you.')}</p>
-      <input name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
-      <div class="ts-slot"></div>`,
-    onOpen: form => { if (account.turnstile) renderTurnstile($('.ts-slot', form), account.turnstile, tok => { tsToken = tok; }); },
-    onOk: v => {
-      if (tsToken === false) { toast('Please finish the “I’m human” check first', 'warn'); return false; }
-      const name = (v.name || '').trim() || (state.name !== 'Untitled design' ? state.name : 'My design');
-      doSend(name, thumb, v.website, performance.now() - opened, tsToken);
-    },
-  });
-}
-async function doSend(name, thumb, website, t, turnstile) {
-  try {
-    toast('Sending your design…');
-    const file = await blobToBase64(build3MF(state.objects.filter(printable), name));
-    const r = await api('POST', 'requests', { name, designId: state.id, thumb, data: serialize(), file, website, t: Math.round(t), turnstile: turnstile || undefined });
-    if (state.name === 'Untitled design') { state.name = name; $('#projectName').value = name; scheduleSave(); }
-    showTicket({ ...r, thumb });
-  } catch (e) { toast(e.message, 'error'); }
-}
-
-/** The ticket picture: big MAKE-#### code, the design, its name, who made it, and what to do next. */
-async function ticketCanvas(tk) {
-  try { await document.fonts.ready; } catch { }
-  const W = 1200, H = 700, c = document.createElement('canvas'); c.width = W; c.height = H;
-  const g = c.getContext('2d');
-  const col = { stub: cssVar('--accent', '#f4645a'), stubInk: cssVar('--bg', '#12223b'), paper: cssVar('--cream', '#fdf6ea'), ink: cssVar('--bg', '#12223b'), gold: cssVar('--gold', '#ffc94a'), muted: '#5b6785' };
-  const F = (w, s) => `${w} ${s}px Fredoka, "Segoe UI", system-ui, sans-serif`;
-  const R = 34, stubW = 380, notch = 30;
-  // ticket outline with notches where the stub tears off
-  const shape = () => {
-    g.beginPath();
-    g.moveTo(R, 0); g.lineTo(stubW - notch, 0); g.arc(stubW, 0, notch, Math.PI, 0, true); g.lineTo(W - R, 0); g.arcTo(W, 0, W, R, R);
-    g.lineTo(W, H - R); g.arcTo(W, H, W - R, H, R); g.lineTo(stubW + notch, H); g.arc(stubW, H, notch, 0, Math.PI, true);
-    g.lineTo(R, H); g.arcTo(0, H, 0, H - R, R); g.lineTo(0, R); g.arcTo(0, 0, R, 0, R); g.closePath();
-  };
-  g.save(); shape(); g.clip();
-  g.fillStyle = col.paper; g.fillRect(0, 0, W, H);
-  g.fillStyle = col.stub; g.fillRect(0, 0, stubW, H);
-  // stub: the code
-  g.fillStyle = col.stubInk; g.textAlign = 'center';
-  g.font = F(600, 30); g.fillText('PRINT TICKET', stubW / 2, 110);
-  g.font = F(700, 92); g.fillText('MAKE', stubW / 2, 300);
-  g.font = F(700, 128); g.fillText(tk.code.slice(5), stubW / 2, 430);
-  g.font = F(500, 26); g.fillText(new Date(tk.created || Date.now()).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }), stubW / 2, 600);
-  // tear line
-  g.setLineDash([10, 12]); g.strokeStyle = col.ink; g.globalAlpha = .35; g.lineWidth = 3;
-  g.beginPath(); g.moveTo(stubW, notch + 8); g.lineTo(stubW, H - notch - 8); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
-  // design picture
-  const px = stubW + 50, py = 60, pw = 390, ph = 260;
-  g.fillStyle = col.ink; g.beginPath(); g.roundRect(px - 8, py - 8, pw + 16, ph + 16, 22); g.fill();
-  if (tk.thumb) {
-    const img = new Image(); img.src = tk.thumb;
-    try { await img.decode(); g.save(); g.beginPath(); g.roundRect(px, py, pw, ph, 16); g.clip(); g.drawImage(img, px, py, pw, ph); g.restore(); } catch { }
-  }
-  // maker logo + name (top right)
-  const tx = px + pw + 40;
-  g.textAlign = 'left'; g.fillStyle = col.ink;
-  if (EDITION.logo) {
-    const lg = new Image(); lg.src = EDITION.logo;
-    try { await lg.decode(); g.save(); g.beginPath(); g.arc(W - 90, 100, 52, 0, Math.PI * 2); g.clip(); g.drawImage(lg, W - 142, 48, 104, 104); g.restore(); } catch { }
-  }
-  g.font = F(600, 22); g.fillStyle = col.muted; g.fillText((EDITION.maker || 'Shapeyard').toUpperCase(), tx, 90, W - tx - (EDITION.logo ? 170 : 40)); // stay clear of the logo
-  // name + maker, wrapped to the space beside the picture
-  const wrap = (text, x, y, maxW, lh, maxLines = 3) => {
-    const words = String(text).split(/\s+/); let line = '', n = 0;
-    for (const w of words) {
-      const test = line ? line + ' ' + w : w;
-      if (g.measureText(test).width > maxW && line) { g.fillText(line, x, y); y += lh; line = w; if (++n >= maxLines - 1) { line = words.slice(words.indexOf(w)).join(' '); break; } }
-      else line = test;
-    }
-    if (line) { while (g.measureText(line).width > maxW && line.length > 3) line = line.slice(0, -2) + '…'; g.fillText(line, x, y); y += lh; }
-    return y;
-  };
-  g.fillStyle = col.ink; g.font = F(700, 46);
-  let y = wrap(tk.name || 'My design', tx, 160, W - tx - 40, 52, 2);
-  g.font = F(500, 28); g.fillStyle = col.muted;
-  y = wrap('Made by ' + (tk.username || account?.user?.username || 'you'), tx, y + 10, W - tx - 40, 34, 2);
-  // what to do next
-  g.fillStyle = col.ink; g.font = F(500, 27);
-  wrap(EDITION.ticketNote || 'Bring this ticket to us, or send it to us, and we’ll make your design for you!', px, 400, W - px - 50, 38, 4);
-  g.fillStyle = col.stub; g.beginPath(); g.roundRect(px, 575, W - px - 50, 68, 18); g.fill();
-  g.fillStyle = col.stubInk; g.font = F(700, 34); g.textAlign = 'center';
-  g.fillText(`Your code: ${tk.code}`, px + (W - px - 50) / 2, 621);
-  g.restore();
-  // outline
-  shape(); g.lineWidth = 6; g.strokeStyle = col.ink; g.stroke();
-  return c;
-}
-function printImage(url, title) {
-  const f = document.createElement('iframe');
-  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
-  document.body.append(f);
-  const d = f.contentDocument;
-  d.open();
-  d.write(`<!doctype html><title>${esc(title)}</title><style>@page{margin:12mm}html,body{margin:0}body{display:grid;place-items:center;min-height:100vh}img{width:100%;max-width:180mm}</style><img src="${url}">`);
-  d.close();
-  const img = d.querySelector('img'), go = () => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 60000); };
-  if (img.complete) setTimeout(go, 50); else img.onload = go;
-}
-/** A simple panel in the dialog layer with just a Close button. */
-function openPanel(title, html, cls = '') {
-  const d = $('#dialog');
-  d.innerHTML = `<div class="modal-card dialog-card panel-card ${cls}"><header><h2>${title}</h2><button class="tb icon" data-panel-close title="Close">${icon('x')}</button></header><div class="panel-body">${html}</div></div>`;
-  d.classList.remove('hidden');
-  $('[data-panel-close]', d).onclick = () => d.classList.add('hidden');
-  d.onpointerdown = e => { if (e.target === d) d.classList.add('hidden'); };
-  return $('.panel-body', d);
-}
-async function showTicket(tk) {
-  const c = await ticketCanvas(tk), url = c.toDataURL('image/png');
-  const body = openPanel(`Your ticket: ${esc(tk.code)}`, `
-    <img class="ticket-img" src="${url}" alt="Print ticket ${esc(tk.code)}">
-    <p class="ticket-help">${esc(EDITION.ticketHelp || 'Save the ticket or print it. Then bring it to us, or send it to us, so we can make your design.')}</p>
-    <div class="dlg-actions"><button class="btn" data-t="print">Print</button><button class="btn accent" data-t="save">${icon('download')} Save ticket</button></div>`, 'ticket-card');
-  $('[data-t="save"]', body).onclick = () => c.toBlob(b => download(b, tk.code + '.png'));
-  $('[data-t="print"]', body).onclick = () => printImage(url, tk.code);
-}
-async function myTickets() {
-  let list;
-  try { list = (await api('GET', 'requests')).requests; } catch (e) { return toast(e.message, 'error'); }
-  const body = openPanel('My print tickets', list.length ? `<div class="tickets">${list.map(r => `
-    <button class="ticket-row" data-code="${esc(r.code)}">
-      <img src="${r.thumb || 'favicon.svg'}" alt=""><span class="tr-main"><strong>${esc(r.code)}</strong> · ${esc(r.name)}<br>
-      <span class="muted small">${new Date(r.created).toLocaleDateString()} · ${esc(REQ_STATUS[r.status] || r.status)}</span></span>
-      <span class="tr-open">${icon('ticket')} Show</span></button>`).join('')}</div>`
-    : `<p class="muted">No tickets yet. Make something, then press <b>${esc(sendLabel())}</b>.</p>`);
-  $$('.ticket-row', body).forEach(b => b.onclick = () => showTicket(list.find(r => r.code === b.dataset.code)));
-}
-async function adminRequests() {
-  let list;
-  try { list = (await api('GET', 'admin/requests')).requests; } catch (e) { return toast(e.message, 'error'); }
-  const opts = s => Object.keys(REQ_STATUS).map(k => `<option value="${k}" ${k === s ? 'selected' : ''}>${{ new: 'New', talked: 'Talked to them', printing: 'Printing', ready: 'Ready', done: 'Picked up', cancelled: 'Cancelled' }[k]}</option>`).join('');
-  const body = openPanel('Print requests', list.length ? `<p class="muted small">${list.filter(r => r.status === 'new').length} new · ${list.length} in total. Nothing gets printed until you’ve talked to them.</p>
-    <div class="admin-scroll"><table class="admin-table req-table"><thead><tr><th></th><th>Ticket</th><th>Status</th><th>Your note</th><th></th></tr></thead><tbody>${list.map(r => `
-      <tr data-code="${esc(r.code)}"><td><img class="req-thumb" src="${r.thumb || 'favicon.svg'}" alt=""></td>
-      <td><strong>${esc(r.code)}</strong><br>${esc(r.name)}<br><span class="muted small">by ${esc(r.username)} · ${new Date(r.created).toLocaleString()}</span></td>
-      <td><select class="req-status">${opts(r.status)}</select></td>
-      <td><input class="req-note" type="text" maxlength="200" value="${esc(r.note || '')}" placeholder="e.g. green, Saturday market"></td>
-      <td class="adm-actions"><button class="btn" data-r="file" title="Download ${esc(r.code)}.3mf for OrcaSlicer">${icon('download')} ${esc(r.code)}.3mf</button><button class="btn" data-r="open">Open a copy</button><button class="btn danger" data-r="del">Delete</button></td></tr>`).join('')}</tbody></table></div>`
-    : '<p class="muted">No print requests yet.</p>', 'wide-card');
-  const code = el => el.closest('tr').dataset.code;
-  $$('.req-status', body).forEach(s => s.onchange = () => api('PATCH', `admin/requests/${code(s)}`, { status: s.value }).then(() => toast('Saved')).catch(e => toast(e.message, 'error')));
-  $$('.req-note', body).forEach(n => n.onchange = () => api('PATCH', `admin/requests/${code(n)}`, { note: n.value }).then(() => toast('Saved')).catch(e => toast(e.message, 'error')));
-  $$('[data-r]', body).forEach(b => b.onclick = async () => {
-    const c = code(b);
-    if (b.dataset.r === 'file') {
-      const r = await fetch(`api/admin/requests/${c}/file`, { credentials: 'same-origin' });
-      if (!r.ok) return toast('Couldn’t download that file', 'error');
-      download(await r.blob(), c + '.3mf');
-    } else if (b.dataset.r === 'open') {
-      try {
-        const d = await api('GET', `admin/requests/${c}/design`);
-        await saveNow();
-        loadDesignData({ ...d.data, id: uid(), name: `${c} ${d.name}` });
-        $('#dialog').classList.add('hidden'); setTimeout(() => fitView(), 50);
-        toast(`Opened a copy of ${c}. The original request is unchanged.`);
-      } catch (e) { toast(e.message, 'error'); }
-    } else if (confirm(`Delete ${c} and its design file? This can't be undone.`)) {
-      try { await api('DELETE', `admin/requests/${c}`); adminRequests(); } catch (e) { toast(e.message, 'error'); }
-    }
-  });
-}
 
 /* =====================================================================
    UI: toolbar, palette, inspector, outline, status
    ===================================================================== */
 const COMMANDS = {
-  designs: openModal, closeModal, undo, redo, sendPrint, myTickets, adminRequests,
+  designs: openModal, closeModal, undo, redo,
   acctMenu: () => { const m = $('#acctMenu'), was = m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', !was); },
   signOut, changePassword, adminPanel: openAdmin, closeAdmin: () => $('#adminModal').classList.add('hidden'),
   copy: copySelection, paste, duplicate: () => duplicateSelection(true), delete: deleteSelection,
@@ -3989,7 +3674,7 @@ const COMMANDS = {
   hollow: hollowSelection, split: splitSelection, pattern: patternSelection, scalePct: scaleSelection, lid: makeLid,
   engrave: () => engraveSelection('engrave'), emboss: () => engraveSelection('emboss'),
   cmdk: () => openCmdk(),
-  import: () => { if (!NO_IMPORT) $('#fileInput').click(); },
+  import: () => $('#fileInput').click(),
   exportMenu: () => { const m = $('#exportMenu'), was = m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', !was); },
   modifyMenu: () => { const m = $('#modifyMenu'), was = m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', !was); },
   exportStl: () => exportSTL(false), exportStlSel: () => exportSTL(true), exportObj: exportOBJ, saveFile,
@@ -4116,12 +3801,7 @@ function commandList() {
     { name: 'Align (dots)', key: 'L', run: () => setAlignMode(), when: sel }, { name: 'Place on face', key: 'P', run: () => setTool('place'), when: sel },
     { name: 'Mirror Z', run: () => mirrorSelection(2), when: sel }, { name: 'Show all hidden', run: COMMANDS.showAll },
     { name: 'Slice preview (walls, infill, supports)', run: () => setSlice(!sliceOn) }, { name: 'Print settings…', run: openPrintSettings },
-    ...(account?.requests ? [{ name: sendLabel(), run: sendPrint }, { name: 'My print tickets', run: myTickets }] : []),
-    ...(account?.requests && account.user?.admin ? [{ name: 'Admin: print requests', run: adminRequests }] : []),
-  ]
-    // the site edition has no file export / import (the maker gets the files from print requests)
-    .filter(c => !(NO_EXPORT && /^(Export|Save design file)/.test(c.name)) && !(NO_IMPORT && /^Import/.test(c.name)))
-    .map(c => ({ ...c, needsSel: !!c.when && !c.when() }));
+  ].map(c => ({ ...c, needsSel: !!c.when && !c.when() }));
 }
 let cmdkItems = [], cmdkIndex = 0;
 function openCmdk() {
@@ -4250,7 +3930,7 @@ function renderPalette() {
 viewport.addEventListener('dragleave', e => { if (!viewport.contains(e.relatedTarget)) $('#dropHint').hidden = true; });
 viewport.addEventListener('drop', async e => {
   e.preventDefault(); $('#dropHint').hidden = true;
-  if (e.dataTransfer.files.length) { if (NO_IMPORT) return toast('Build it from shapes here instead of opening files', 'warn'); for (const f of e.dataTransfer.files) await importFile(f); return; }
+  if (e.dataTransfer.files.length) { for (const f of e.dataTransfer.files) await importFile(f); return; }
   const key = e.dataTransfer.getData('application/x-shapeyard'); if (!key) return;
   addFromPalette(key, rayToWp(e) || undefined);
 });
@@ -5050,6 +4730,4 @@ tween = null;
 if (state.objects.length) setTimeout(() => fitView(), 60);
 setSaveState(lastRaw ? (serverMode ? 'Saved to your account' : 'Saved in browser') : 'Not saved yet');
 requestAnimationFrame(loop);
-// "Open print requests" from the website's admin lands here with #requests
-if (location.hash === '#requests' && account?.requests && account.user?.admin) setTimeout(() => adminRequests(), 300);
-window.shapeyard = { state, sync, apply, groupSelection, setSelection, addFromPalette, get camera() { return camera; }, orbit, transform, pivot, applySeason, selection, COMMANDS, distribute, meshes, geoVolume }; // handy for debugging in the console
+window.shapeyard = { state, sync, apply, groupSelection, setSelection, addFromPalette, get camera() { return camera; }, orbit, transform, pivot, selection, COMMANDS, distribute, meshes, geoVolume }; // handy for debugging in the console

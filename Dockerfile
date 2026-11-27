@@ -18,10 +18,7 @@ RUN set -e; mkdir -p /build/licenses; cd node_modules; \
 
 # ---- 2. static site served by nginx (proxies /api to the accounts service) ----
 FROM nginx:1.27-alpine
-# nginx.conf is a template: SY_ACCESS_LOG / SY_ERROR_LEVEL are filled in when the container starts
-COPY nginx.conf /etc/nginx/templates/default.conf.template
-RUN rm -f /etc/nginx/conf.d/default.conf
-ENV SY_ACCESS_LOG="/var/log/nginx/access.log main" SY_ERROR_LEVEL=warn
+COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY app/ /usr/share/nginx/html/
 # stamp this build into file addresses (main.js?v=…) so browsers and Cloudflare always load the new version
 RUN BUILD=$(date +%s) && sed -i "s/__BUILD__/$BUILD/g" /usr/share/nginx/html/index.html /usr/share/nginx/html/main.js

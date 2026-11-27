@@ -492,35 +492,3 @@ body.placing #viewport canvas { cursor: copy; }
 #hudSvg .liftshadow { fill: rgba(120, 190, 255, .16); stroke: rgba(150, 205, 255, .7); stroke-width: 1; stroke-dasharray: 4 3; }
 #hudSvg .dimarrow { fill: var(--cream); }
 .dimlbl.liftlbl.below { background: #ff8f86; color: #2a0f0d; }
-
-/* --- print requests, tickets, site edition hooks --- */
-.hp { position: absolute !important; left: -10000px !important; width: 1px; height: 1px; opacity: 0; pointer-events: none; } /* bot trap: people never see it */
-.auth-privacy { display: none; margin: -6px 0 14px; padding: 10px 12px; border-radius: 10px; background: rgba(111, 219, 94, .12); border: 1px solid rgba(111, 219, 94, .45); color: var(--cream); font-size: 13.5px; line-height: 1.4; }
-.auth.usernames .auth-privacy { display: block; }
-.auth.usernames .name-field { display: none !important; }
-.ts-slot:empty, .auth .ts-slot:empty { display: none !important; }
-.ts-slot { margin: 6px 0 12px; min-height: 65px; }
-.brand .mark img, .auth-logo img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
-.auth-logo img { width: 44px; height: 44px; }
-.send-btn { font-weight: 600; }
-.send-preview { display: grid; place-items: center; margin: 0 0 12px; }
-.send-preview img { width: 100%; max-width: 360px; border-radius: 12px; background: var(--bg); border: 2px solid var(--border); }
-.panel-card { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 40px); display: flex; flex-direction: column; }
-.panel-card header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.panel-body { overflow: auto; }
-.panel-card.ticket-card { width: min(760px, calc(100vw - 24px)); }
-.panel-card.wide-card { width: min(980px, calc(100vw - 24px)); }
-.ticket-img { width: 100%; height: auto; display: block; filter: drop-shadow(0 8px 18px rgba(0,0,0,.45)); }
-.ticket-help { margin: 12px 2px; color: var(--muted); }
-.tickets { display: flex; flex-direction: column; gap: 8px; }
-.ticket-row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 8px; border-radius: 12px; background: var(--panel2); border: 1.5px solid var(--border); cursor: pointer; }
-.ticket-row:hover { border-color: var(--accent); }
-.ticket-row img { width: 72px; height: 48px; object-fit: cover; border-radius: 8px; background: var(--bg); flex: none; }
-.ticket-row .tr-main { flex: 1; min-width: 0; line-height: 1.35; }
-.ticket-row .tr-open { display: flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 600; flex: none; }
-.req-thumb { width: 84px; height: 56px; object-fit: cover; border-radius: 8px; background: var(--bg); display: block; }
-.req-table .req-note { width: 100%; min-width: 140px; }
-.req-table select, .req-table input { background: var(--bg); color: var(--cream); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font: inherit; }
-body.mobile .send-btn span { display: inline !important; }
-/* seasonal drift layer over the 3D view (a site edition's theme gives it a picture) */
-.season-drift { position: absolute; inset: 0; pointer-events: none; z-index: 1; background-repeat: repeat; background-size: 360px 360px; }

@@ -13,7 +13,6 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="style.css?v=__BUILD__">
-<link rel="stylesheet" href="edition/theme.css?v=__BUILD__">
 <script type="importmap">
 {
   "imports": {
@@ -106,17 +105,14 @@
         <button data-cmd="import">Import 3MF / STL / OBJ / design…</button>
       </div>
     </div>
-    <button class="tb primary send-btn" id="sendBtn" data-cmd="sendPrint" data-icon="send" title="Send your design to be made" hidden><span data-send-label>Send to be printed</span></button>
     <div class="menu-wrap" id="acctWrap" hidden>
       <button class="tb icon acct-btn" data-cmd="acctMenu" id="acctBtn" title="Your account"><span id="acctInitial">?</span></button>
       <div class="menu hidden" id="acctMenu">
         <div class="acct-head"><strong id="acctName"></strong><span class="muted small" id="acctEmail"></span><span class="acct-quota" id="acctQuota"></span></div>
         <hr>
         <button data-cmd="designs">Your designs</button>
-        <button data-cmd="myTickets" id="ticketsBtn" hidden>My print tickets</button>
         <button data-cmd="changePassword">Change password…</button>
         <button data-cmd="adminPanel" id="adminBtn" hidden>Admin: users…</button>
-        <button data-cmd="adminRequests" id="adminReqBtn" hidden>Admin: print requests…</button>
         <hr>
         <button data-cmd="signOut">Sign out</button>
       </div>
@@ -228,14 +224,11 @@
 <div id="authScreen" class="auth hidden">
   <div class="auth-card">
     <div class="auth-brand"><span class="auth-logo"><svg viewBox="0 0 24 24"><path d="M12 2 21 7v10l-9 5-9-5V7z" fill="var(--accent)"/><path d="M12 12 21 7M12 12v10M12 12 3 7" stroke="var(--cream)" stroke-width="1.6" fill="none"/></svg></span><h1>Shapeyard</h1></div>
-    <div class="auth-privacy" id="authPrivacy"><b>No personal information is saved.</b> No email, no real name, no address: just a username you make up and a password. Forgot your password? Ask us and we’ll reset it.</div>
     <div class="seg two auth-tabs"><button type="button" data-auth-tab="login" class="on">Sign in</button><button type="button" data-auth-tab="register">Create account</button></div>
     <form id="authForm" novalidate>
-      <label class="auth-field reg-only name-field"><span>Name</span><input name="name" autocomplete="name" maxlength="60" placeholder="What should we call you?"></label>
-      <label class="auth-field"><span id="authIdLabel">Email</span><input name="email" type="email" autocomplete="email" required></label>
+      <label class="auth-field reg-only"><span>Name</span><input name="name" autocomplete="name" maxlength="60" placeholder="What should we call you?"></label>
+      <label class="auth-field"><span>Email</span><input name="email" type="email" autocomplete="email" required></label>
       <label class="auth-field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required minlength="8"></label>
-      <input name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
-      <div id="authTurnstile" class="reg-only ts-slot"></div>
       <p class="auth-hint reg-only muted small">At least 8 characters. You get <b id="authLimit">20</b> designs.</p>
       <p class="auth-error" id="authError" hidden></p>
       <button class="btn accent auth-submit" type="submit" id="authSubmit">Sign in</button>

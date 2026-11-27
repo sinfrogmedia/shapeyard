@@ -12,32 +12,6 @@ const DESIGN_LIMIT = Math.max(1, +process.env.DESIGN_LIMIT || 20);
 const ALLOW_SIGNUP = !/^(0|false|no|off)$/i.test(process.env.ALLOW_SIGNUP || 'true');
 const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim() || null;
 const ADMIN_EMAILS = new Set((process.env.ADMIN_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
-// "kids" edition: made-up usernames instead of emails (no personal information), and "send it to be printed" requests
-const EDITION = (process.env.EDITION || 'standard').trim().toLowerCase();
-const KIDS = EDITION === 'kids';
-const REQUESTS = KIDS || /^(1|true|yes|on)$/i.test(process.env.PRINT_REQUESTS || '');
-// optional Cloudflare Turnstile bot check on sign-up and sending (only when both keys are set)
-const TURNSTILE_SITE = (process.env.TURNSTILE_SITE_KEY || '').trim() || null;
-const TURNSTILE_SECRET = (process.env.TURNSTILE_SECRET_KEY || '').trim() || null;
-// lets the website's own admin dashboard ask "how many new print requests?" (header X-Summary-Token)
-const SUMMARY_TOKEN = (process.env.SUMMARY_TOKEN || '').trim() || null;
-// follow a website's seasonal theme: it answers { theme: 'winter' | 'thanksgiving' | 'newyear' | 'default', hello }
-const SITE_INFO_URL = (process.env.SITE_INFO_URL || '').trim() || null;
-let siteInfo = { theme: 'default', hello: '', text: {} };
-async function refreshSiteInfo() {
-  if (!SITE_INFO_URL) return;
-  try {
-    const r = await fetch(SITE_INFO_URL, { signal: AbortSignal.timeout(4000) });
-    if (!r.ok) return;
-    const j = await r.json();
-    // wording the website's admin can change (only these keys, plain text)
-    const text = {};
-    for (const k of ['sendNote', 'ticketNote', 'ticketHelp']) if (typeof j.text?.[k] === 'string' && j.text[k].trim()) text[k] = j.text[k].trim().slice(0, 600);
-    siteInfo = { theme: /^[a-z0-9-]{1,30}$/.test(j.theme || '') ? j.theme : 'default', hello: String(j.hello || '').slice(0, 80), text };
-  } catch { /* website offline: keep the last known theme */ }
-}
-refreshSiteInfo();
-setInterval(refreshSiteInfo, 60e3).unref();
 const SESSION_DAYS = 30;
 const MAX_BODY = 60 * 1024 * 1024;
 
@@ -54,11 +28,6 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created INTEGER NOT NULL, expires INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS requests (
-    code TEXT PRIMARY KEY, user_id TEXT REFERENCES users(id) ON DELETE SET NULL, username TEXT NOT NULL,
-    design_id TEXT, name TEXT NOT NULL, thumb TEXT, data TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new',
-    note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, updated INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS designs (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL,
@@ -125,15 +94,9 @@ function currentUser(req) {
 }
 const limitOf = u => u.admin ? null : (u.design_limit ?? DESIGN_LIMIT);
 const designCount = u => db.prepare('SELECT COUNT(*) AS n FROM designs WHERE user_id = ?').get(u.id).n;
-const publicUser = u => ({ id: u.id, email: KIDS ? '' : u.email, username: u.email, name: u.name, admin: !!u.admin, google: !!u.google_sub, hasPassword: !!u.pass });
-/** What the app needs to know about this server before anyone signs in. */
-const serverInfo = () => ({
-  edition: EDITION, accounts: KIDS ? 'username' : 'email', requests: REQUESTS,
-  google: KIDS ? null : GOOGLE_CLIENT_ID, turnstile: TURNSTILE_SITE && TURNSTILE_SECRET ? TURNSTILE_SITE : null,
-  signup: ALLOW_SIGNUP, limit: DESIGN_LIMIT, season: { theme: siteInfo.theme, hello: siteInfo.hello }, text: siteInfo.text,
-});
+const publicUser = u => ({ id: u.id, email: u.email, name: u.name, admin: !!u.admin, google: !!u.google_sub, hasPassword: !!u.pass });
 function mePayload(u) {
-  return { ...serverInfo(), user: publicUser(u), designCount: designCount(u), designLimit: limitOf(u) };
+  return { user: publicUser(u), designCount: designCount(u), designLimit: limitOf(u), google: GOOGLE_CLIENT_ID, signup: ALLOW_SIGNUP };
 }
 function shouldBeAdmin(email) {
   if (ADMIN_EMAILS.has(email.toLowerCase())) return true;
@@ -150,31 +113,6 @@ function throttle(req) {
 }
 setInterval(() => { const t = now(); for (const [k, v] of attempts) if (!v.some(x => t - x < 10 * 60e3)) attempts.delete(k); }, 60e3).unref();
 
-/* ---------- kids edition: usernames and bot checks ---------- */
-/** A made-up username: 3-24 letters, numbers, dot, dash or underscore, and nothing that looks like personal info. */
-function checkUsername(raw) {
-  const u = String(raw || '').trim();
-  if (u.includes('@')) fail(400, 'Please don’t use an email address. Make up a username instead, like “BlueDragon7”.');
-  if ((u.match(/\d/g) || []).length >= 7) fail(400, 'Please don’t use a phone number. Make up a username instead, like “BlueDragon7”.');
-  if (!/^[A-Za-z0-9_.-]{3,24}$/.test(u)) fail(400, 'Usernames are 3 to 24 letters or numbers (dots, dashes and underscores are OK too).');
-  return u;
-}
-/** Hidden "website" field must stay empty (bots fill everything in), forms must take a moment, and Turnstile if set up. */
-async function botCheck(req, body) {
-  if (body.website) fail(400, 'Something went wrong. Please try again.');
-  if (typeof body.t === 'number' && body.t < 1200) fail(400, 'That was quick! Please try again.');
-  if (TURNSTILE_SITE && TURNSTILE_SECRET) {
-    const token = String(body.turnstile || '');
-    if (!token || token.length > 4096) fail(400, 'Please finish the “I’m human” check first.');
-    // the visitor's address is not sent (it isn't needed for the check)
-    const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ secret: TURNSTILE_SECRET, response: token }),
-    }).then(x => x.json()).catch(() => null);
-    if (!r?.success) fail(400, 'The “I’m human” check didn’t go through. Please try it again.');
-  }
-}
-
 /* ---------- routes ---------- */
 const routes = [];
 const route = (method, pattern, handler, opts = {}) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), handler, ...opts });
@@ -182,24 +120,20 @@ const route = (method, pattern, handler, opts = {}) => routes.push({ method, re:
 route('GET', '/api/health', () => ({ ok: true }), { auth: false });
 
 route('GET', '/api/me', (req, res, u) => {
-  if (!u) { send(res, 401, { error: 'Not signed in', ...serverInfo() }); return; }
+  if (!u) { send(res, 401, { error: 'Not signed in', google: GOOGLE_CLIENT_ID, signup: ALLOW_SIGNUP, limit: DESIGN_LIMIT }); return; }
   return mePayload(u);
 }, { auth: false });
 
 route('POST', '/api/auth/register', async (req, res) => {
   if (!ALLOW_SIGNUP) fail(403, 'New accounts are turned off on this server. Ask the admin.');
   throttle(req);
-  const body = await readJson(req);
-  await botCheck(req, body);
-  const { password = '', name = '' } = body;
-  let em = String(body.email ?? body.username ?? '').trim();
-  if (KIDS) {
-    em = checkUsername(em);
-  } else if (!EMAIL_RE.test(em)) fail(400, 'Enter a valid email address');
+  const { email = '', password = '', name = '' } = await readJson(req);
+  const em = String(email).trim();
+  if (!EMAIL_RE.test(em)) fail(400, 'Enter a valid email address');
   if (String(password).length < 8) fail(400, 'Use a password of at least 8 characters');
   if (String(password).length > 200) fail(400, 'That password is too long');
-  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(em)) fail(409, KIDS ? 'That username is taken. Try adding a number or a fun word.' : 'An account with that email already exists. Sign in instead.');
-  const u = { id: newId(), email: em, name: KIDS ? em : String(name).trim().slice(0, 60) || em.split('@')[0], pass: hashPassword(String(password)), admin: shouldBeAdmin(em) ? 1 : 0 };
+  if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(em)) fail(409, 'An account with that email already exists. Sign in instead.');
+  const u = { id: newId(), email: em, name: String(name).trim().slice(0, 60) || em.split('@')[0], pass: hashPassword(String(password)), admin: shouldBeAdmin(em) ? 1 : 0 };
   db.prepare('INSERT INTO users (id, email, name, pass, admin, created) VALUES (?, ?, ?, ?, ?, ?)').run(u.id, u.email, u.name, u.pass, u.admin, now());
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(u.id);
   send(res, 200, mePayload(user), { 'Set-Cookie': startSession(req, user) });
@@ -207,17 +141,16 @@ route('POST', '/api/auth/register', async (req, res) => {
 
 route('POST', '/api/auth/login', async (req, res) => {
   throttle(req);
-  const body = await readJson(req);
-  const password = body.password ?? '';
-  const u = db.prepare('SELECT * FROM users WHERE email = ?').get(String(body.email ?? body.username ?? '').trim());
+  const { email = '', password = '' } = await readJson(req);
+  const u = db.prepare('SELECT * FROM users WHERE email = ?').get(String(email).trim());
   const ok = checkPassword(String(password), u?.pass || DUMMY_HASH) && !!u?.pass;
-  if (!ok) fail(401, u && !u.pass ? 'This account uses Google sign-in' : KIDS ? 'Wrong username or password' : 'Wrong email or password');
+  if (!ok) fail(401, u && !u.pass ? 'This account uses Google sign-in' : 'Wrong email or password');
   if (!u.admin && ADMIN_EMAILS.has(u.email.toLowerCase())) { db.prepare('UPDATE users SET admin = 1 WHERE id = ?').run(u.id); u.admin = 1; }
   send(res, 200, mePayload(u), { 'Set-Cookie': startSession(req, u) });
 }, { auth: false });
 
 route('POST', '/api/auth/google', async (req, res) => {
-  if (!GOOGLE_CLIENT_ID || KIDS) fail(400, 'Google sign-in is not set up on this server');
+  if (!GOOGLE_CLIENT_ID) fail(400, 'Google sign-in is not set up on this server');
   throttle(req);
   const { credential = '' } = await readJson(req);
   if (!credential || credential.length > 4096) fail(400, 'Missing Google credential');
@@ -299,76 +232,6 @@ route('DELETE', '/api/designs/:id', (req, res, u, p) => {
   db.prepare('DELETE FROM designs WHERE user_id = ? AND id = ?').run(u.id, p.id);
   return { ok: true, designCount: designCount(u) };
 });
-
-/* print requests ("send it to be printed"): MAKE-#### codes, the 3MF kept as /data/requests/MAKE-####.3mf */
-const REQ_DIR = `${DATA_DIR}/requests`;
-fs.mkdirSync(REQ_DIR, { recursive: true });
-const CODE_RE = /^MAKE-\d{4}$/;
-const STATUSES = ['new', 'talked', 'printing', 'ready', 'done', 'cancelled'];
-function newCode() {
-  // a random unused 4-digit number (not counting up), so codes can't be guessed in order
-  for (let i = 0; i < 400; i++) {
-    const code = 'MAKE-' + String(crypto.randomInt(1000, 10000));
-    if (!db.prepare('SELECT 1 FROM requests WHERE code = ?').get(code)) return code;
-  }
-  fail(503, 'Too many open print requests right now. Please try again later.');
-}
-const sendLimit = new Map(); // user id -> recent send times (memory only)
-const reqRow = r => ({ code: r.code, name: r.name, username: r.username, status: r.status, thumb: r.thumb, created: r.created, updated: r.updated });
-if (REQUESTS) {
-  route('POST', '/api/requests', async (req, res, u) => {
-    const body = await readJson(req);
-    await botCheck(req, body);
-    const t = now(), recent = (sendLimit.get(u.id) || []).filter(x => t - x < 3600e3);
-    if (recent.length >= 15) fail(429, 'You’ve sent a lot of designs this hour. Take a break and try again later!');
-    const { name = 'My design', designId = null, thumb = null, data, file } = body;
-    if (!data || typeof data !== 'object' || !Array.isArray(data.objects) || !data.objects.length) fail(400, 'Add something to your design first.');
-    if (typeof file !== 'string' || !file) fail(400, 'Missing the design file');
-    const bytes = Buffer.from(file, 'base64');
-    if (bytes.length < 22 || bytes.readUInt32LE(0) !== 0x04034b50) fail(400, 'The design file is not valid');
-    const code = newCode();
-    fs.writeFileSync(`${REQ_DIR}/${code}.3mf`, bytes);
-    const th = typeof thumb === 'string' && thumb.startsWith('data:image/') && thumb.length < 400000 ? thumb : null;
-    db.prepare('INSERT INTO requests (code, user_id, username, design_id, name, thumb, data, status, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(code, u.id, u.email, designId ? String(designId).slice(0, 64) : null, String(name).slice(0, 80) || 'My design', th, JSON.stringify(data), 'new', t, t);
-    recent.push(t); sendLimit.set(u.id, recent);
-    return { code, created: t, name: String(name).slice(0, 80) || 'My design', username: u.email };
-  });
-  route('GET', '/api/requests', (req, res, u) => ({ requests: db.prepare('SELECT * FROM requests WHERE user_id = ? ORDER BY created DESC').all(u.id).map(reqRow) }));
-  route('GET', '/api/admin/requests', () => ({ requests: db.prepare('SELECT * FROM requests ORDER BY created DESC').all().map(r => ({ ...reqRow(r), note: r.note, objects: JSON.parse(r.data).objects?.length || 0 })) }), { admin: true });
-  route('GET', '/api/admin/requests/:code/file', (req, res, u, p) => {
-    if (!CODE_RE.test(p.code)) fail(400, 'Bad code');
-    const file = `${REQ_DIR}/${p.code}.3mf`;
-    if (!fs.existsSync(file)) fail(404, 'File not found');
-    res.writeHead(200, { 'Content-Type': 'model/3mf', 'Content-Disposition': `attachment; filename="${p.code}.3mf"`, 'Cache-Control': 'no-store' });
-    res.end(fs.readFileSync(file));
-  }, { admin: true });
-  route('GET', '/api/admin/requests/:code/design', (req, res, u, p) => {
-    const r = db.prepare('SELECT * FROM requests WHERE code = ?').get(p.code);
-    if (!r) fail(404, 'No such request');
-    return { code: r.code, name: r.name, data: JSON.parse(r.data) };
-  }, { admin: true });
-  route('PATCH', '/api/admin/requests/:code', async (req, res, u, p) => {
-    const r = db.prepare('SELECT * FROM requests WHERE code = ?').get(p.code);
-    if (!r) fail(404, 'No such request');
-    const b = await readJson(req);
-    if ('status' in b) { if (!STATUSES.includes(b.status)) fail(400, 'Bad status'); db.prepare('UPDATE requests SET status = ?, updated = ? WHERE code = ?').run(b.status, now(), r.code); }
-    if ('note' in b) db.prepare('UPDATE requests SET note = ?, updated = ? WHERE code = ?').run(String(b.note).slice(0, 2000), now(), r.code);
-    return { ok: true };
-  }, { admin: true });
-  route('DELETE', '/api/admin/requests/:code', (req, res, u, p) => {
-    if (!CODE_RE.test(p.code)) fail(400, 'Bad code');
-    db.prepare('DELETE FROM requests WHERE code = ?').run(p.code);
-    fs.rmSync(`${REQ_DIR}/${p.code}.3mf`, { force: true });
-    return { ok: true };
-  }, { admin: true });
-  // for the website's admin dashboard: counts only, no names or designs
-  route('GET', '/api/requests/summary', (req) => {
-    if (!SUMMARY_TOKEN || req.headers['x-summary-token'] !== SUMMARY_TOKEN) fail(403, 'Not allowed');
-    const c = s => db.prepare('SELECT COUNT(*) AS n FROM requests WHERE status = ?').get(s).n;
-    return { new: c('new'), talked: c('talked'), printing: c('printing'), ready: c('ready') };
-  }, { auth: false });
-}
 
 /* admin */
 const adminRow = u => ({ ...publicUser(u), created: u.created, lastLogin: u.last_login, designLimit: u.admin ? null : (u.design_limit ?? DESIGN_LIMIT), customLimit: u.design_limit, designs: u.n });

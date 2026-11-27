@@ -13,6 +13,7 @@ import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
 import { MeshBVH } from 'three-mesh-bvh';
 import * as G from './geo.js?v=__BUILD__'; // build stamp: browsers fetch new files after every update, even behind Cloudflare
+import * as KC from './keychain.js?v=__BUILD__';
 
 /* =====================================================================
    Helpers
@@ -3664,8 +3665,137 @@ $('#adminModal').addEventListener('pointerdown', e => { if (e.target.id === 'adm
 /* =====================================================================
    UI: toolbar, palette, inspector, outline, status
    ===================================================================== */
-const COMMANDS = {
-  designs: openModal, closeModal, undo, redo,
+/* =====================================================================
+   Image to keychain: pick a picture, it becomes a few flat colours traced into outlines, and a keychain
+   is built from them (base that follows the outline, each colour raised as its own part, ring hole).
+   The picture is processed here in the browser and never uploaded. Logic lives in keychain.js.
+   ===================================================================== */
+function openKeychainTool() {
+  closeMenus();
+  const d = $('#dialog');
+  const num = (name, label, value, attrs = '') => `<label class="dlg-f"><span>${label}</span><input type="number" step="any" name="${name}" value="${value}" ${attrs}></label>`;
+  const rng = (name, label, min, max, step, value) => `<label class="dlg-f kc-range"><span>${label} <b data-out="${name}">${value}</b></span><input type="range" name="${name}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
+  const chk = (name, label, on = true) => `<label class="kc-check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}> ${label}</label>`;
+  d.innerHTML = `<form class="modal-card dialog-card kc-card" novalidate>
+    <header><h2>Image to keychain</h2><button type="button" class="tb icon" data-kc="close" title="Close">${icon('x')}</button></header>
+    <div class="kc-body">
+      <div class="kc-left">
+        <label class="kc-drop"><input type="file" accept="image/*" hidden>
+          <span class="kc-hint">${icon('upload')}<b>Choose a picture</b><small>or drop one here. Drawings, logos and cartoons work best; photos get simplified into a few colours.</small></span>
+          <canvas hidden></canvas></label>
+        <div class="kc-pal" title="Click a colour to leave it flat (not raised)"></div>
+        <p class="muted small kc-info">Your picture stays on this device. It isn’t uploaded anywhere.</p>
+      </div>
+      <div class="kc-right">
+        <h4>Picture</h4>
+        ${rng('colors', 'Colours', 1, 8, 1, 4)}
+        ${chk('removeBg', 'Remove the background')}
+        ${rng('tolerance', 'Background match', 5, 150, 1, 40)}
+        ${rng('specks', 'Clean up specks', 0, 400, 5, 30)}
+        ${rng('simplify', 'Simplify outlines', 0, 4, 0.25, 1)}
+        ${chk('smoothEdges', 'Tidy jagged edges')} ${chk('smooth', 'Round off corners')}
+        <h4>Keychain</h4>
+        <div class="dlg-row">${num('width', 'Picture width (mm)', 40, 'min="5" max="250"')}${num('layerH', 'Colour height (mm)', 0.6, 'min="0.1"')}</div>
+        <label class="dlg-f"><span>Base</span><select name="base"><option value="outline">Follows the outline</option><option value="circle">Circle</option><option value="rounded">Rounded rectangle</option><option value="none">No base</option></select></label>
+        <div class="dlg-row">${num('border', 'Border (mm)', 2, 'min="0"')}${num('baseT', 'Base thickness (mm)', 2.4, 'min="0.4"')}</div>
+        <div class="dlg-row"><label class="dlg-f"><span>Keyring hole</span><select name="ring"><option value="top">Top</option><option value="left">Left</option><option value="right">Right</option><option value="none">None</option></select></label>${num('holeD', 'Hole size (mm)', 4, 'min="1.5"')}</div>
+        <label class="dlg-f"><span>Base colour</span><input type="color" name="baseColor" value="#f4f4f4"></label>
+      </div>
+    </div>
+    <div class="dlg-actions"><button type="button" class="btn" data-kc="close">Cancel</button><button type="submit" class="btn accent" disabled>Make keychain</button></div>
+  </form>`;
+  d.classList.remove('hidden');
+  const form = $('form', d), cv = $('canvas', form), fileIn = $('input[type=file]', form), make = $('button[type=submit]', form);
+  $$('[data-kc="close"]', form).forEach(b => { b.onclick = () => d.classList.add('hidden'); });
+  d.onpointerdown = e => { if (e.target === d) d.classList.add('hidden'); };
+  let pixels = null, analysis = null, akey = '', skip = new Set(), timer = 0;
+  const opts = () => {
+    const f = form.elements, n = k => parseFloat(f[k].value);
+    return {
+      colors: Math.round(n('colors')), removeBg: f.removeBg.checked, tolerance: n('tolerance'), specks: Math.round(n('specks')),
+      smoothEdges: f.smoothEdges.checked, simplify: n('simplify'), smooth: f.smooth.checked,
+      width: Math.max(5, n('width') || 40), layerH: Math.max(0.1, n('layerH') || 0.6), base: f.base.value,
+      border: Math.max(0, n('border') || 0), baseT: Math.max(0.4, n('baseT') || 2.4), ring: f.ring.value,
+      holeD: Math.max(1.5, n('holeD') || 4), baseColor: f.baseColor.value, skip,
+    };
+  };
+  const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+  function redraw() {
+    if (!pixels) return;
+    const o = opts();
+    // the slow part (colours, specks) only reruns when those settings change
+    const key = JSON.stringify([o.colors, o.removeBg, o.tolerance, o.specks, o.smoothEdges, o.width]);
+    if (key !== akey) { analysis = KC.analyze(pixels, o); akey = key; skip = new Set([...skip].filter(i => i < analysis.palette.length)); }
+    const a = analysis;
+    $$('[data-out]', form).forEach(b => { b.textContent = form.elements[b.dataset.out].value; });
+    form.elements.tolerance.closest('label').style.opacity = o.removeBg ? 1 : .45;
+    $('.kc-pal', form).innerHTML = a.palette.map((c, i) => `<button type="button" class="kc-sw ${skip.has(i) ? 'off' : ''}" data-i="${i}" style="background:${hex(c)}" title="${skip.has(i) ? 'Flat (not raised): click to raise it' : 'Raised: click to leave it flat'}"></button>`).join('');
+    $$('.kc-sw', form).forEach(b => { b.onclick = () => { const i = +b.dataset.i; skip.has(i) ? skip.delete(i) : skip.add(i); redraw(); }; });
+    if (a.empty) { make.disabled = true; $('.kc-info', form).textContent = 'Nothing left after removing the background. Lower “Background match” or untick “Remove the background”.'; cv.hidden = true; return; }
+    // preview: base outline, then the colours, then the ring hole
+    const out = KC.previewOutline(a, o);
+    // what's actually built: the base outline (with its ring), or just the art when there's no base
+    let [x0, y0, x1, y1] = a.box;
+    for (const l of out?.loops || []) for (const [x, y] of l) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    const sc = Math.min(560 / (x1 - x0), 420 / (y1 - y0), 3);
+    cv.width = Math.ceil((x1 - x0) * sc) + 8; cv.height = Math.ceil((y1 - y0) * sc) + 8; cv.hidden = false;
+    const g = cv.getContext('2d'), T = (x, y) => [(x - x0) * sc + 4, (y - y0) * sc + 4];
+    g.clearRect(0, 0, cv.width, cv.height);
+    if (out) {
+      g.beginPath();
+      for (const l of out.loops) l.forEach(([x, y], i) => { const [px, py] = T(x, y); i ? g.lineTo(px, py) : g.moveTo(px, py); });
+      g.closePath(); g.fillStyle = o.base === 'none' ? 'rgba(255,255,255,.25)' : o.baseColor; g.fill('evenodd');
+      g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 1.5; g.stroke();
+    }
+    const img = g.createImageData(a.w, a.h);
+    for (let p = 0; p < a.w * a.h; p++) {
+      const l = a.labels[p]; if (l < 0 || skip.has(l)) continue;
+      const c = a.palette[l]; img.data.set([c[0], c[1], c[2], 255], p * 4);
+    }
+    const tmp = document.createElement('canvas'); tmp.width = a.w; tmp.height = a.h; tmp.getContext('2d').putImageData(img, 0, 0);
+    g.imageSmoothingEnabled = false; const [ix, iy] = T(0, 0); g.drawImage(tmp, ix, iy, a.w * sc, a.h * sc);
+    // overall size in mm
+    const wmm = (x1 - x0) * a.mmPerPx, hmm = (y1 - y0) * a.mmPerPx;
+    const raised = a.palette.length - skip.size;
+    $('.kc-info', form).textContent = `About ${fmt(wmm)} × ${fmt(hmm)} mm · ${raised} raised colour${raised === 1 ? '' : 's'} · ${o.base === 'none' ? 'no base' : 'base ' + fmt(o.baseT) + ' mm'}. Your picture stays on this device.`;
+    make.disabled = false;
+  }
+  const later = () => { clearTimeout(timer); timer = setTimeout(redraw, 90); };
+  form.addEventListener('input', later); form.addEventListener('change', later);
+  function load(file) {
+    if (!file || !/^image\//.test(file.type)) return toast('Choose a picture file (PNG, JPG, GIF, WebP or SVG)', 'warn');
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => { pixels = KC.readImage(im); URL.revokeObjectURL(url); akey = ''; skip = new Set(); $('.kc-hint', form).hidden = true; redraw(); };
+    im.onerror = () => { URL.revokeObjectURL(url); toast('Couldn’t open that picture', 'error'); };
+    im.src = url;
+  }
+  fileIn.onchange = () => load(fileIn.files[0]);
+  const drop = $('.kc-drop', form);
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); load(e.dataTransfer.files[0]); });
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (!analysis || analysis.empty) return;
+    let parts;
+    try { parts = KC.buildKeychain(analysis, opts()); } catch (err) { console.error(err); return toast('Couldn’t build the keychain from that picture', 'error'); }
+    if (!parts.length) return toast('Nothing to build. Try more colours or less cleanup.', 'warn');
+    const tx = snapV(orbit.target.x), ty = snapV(orbit.target.y), added = [];
+    for (const pt of parts) {
+      const g = pt.geometry.index ? pt.geometry.toNonIndexed() : pt.geometry;
+      g.computeBoundingBox(); const b = g.boundingBox;
+      const o = addImported(g, pt.name, { batch: true, name: pt.name, color: pt.color, pos: [tx + (b.min.x + b.max.x) / 2, ty + (b.min.y + b.max.y) / 2, b.min.z] });
+      if (o) added.push(o);
+    }
+    selection.clear(); added.forEach(o => selection.add(o.id));
+    apply();
+    d.classList.add('hidden');
+    setTimeout(() => fitView(true), 60);
+    toast(`Keychain added: ${added.length} part${added.length === 1 ? '' : 's'}. Each colour is its own part for multi-colour printing.`);
+  };
+}
+
+const COMMANDS = {  designs: openModal, closeModal, undo, redo, keychain: openKeychainTool,
   acctMenu: () => { const m = $('#acctMenu'), was = m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', !was); },
   signOut, changePassword, adminPanel: openAdmin, closeAdmin: () => $('#adminModal').classList.add('hidden'),
   copy: copySelection, paste, duplicate: () => duplicateSelection(true), delete: deleteSelection,
@@ -3782,6 +3912,7 @@ function commandList() {
     { name: 'Hollow / shell…', run: hollowSelection, when: sel }, { name: 'Split with a plane…', run: splitSelection, when: sel },
     { name: 'Pattern / array…', run: patternSelection, when: sel }, { name: 'Scale by percent…', run: scaleSelection, when: sel },
     { name: 'Make lid for box…', run: makeLid, when: sel },
+    { name: 'Image to keychain…', run: openKeychainTool },
     { name: 'Engrave into the part it sits on', run: () => engraveSelection('engrave'), when: sel }, { name: 'Emboss onto the part it sits on', run: () => engraveSelection('emboss'), when: sel },
     { name: 'Spread evenly along X', run: () => distribute(0), when: sel }, { name: 'Spread evenly along Y', run: () => distribute(1), when: sel },
     { name: 'Toggle hole / solid', key: 'H', run: () => setHole(!selectedObjs().every(o => o.hole)), when: sel },

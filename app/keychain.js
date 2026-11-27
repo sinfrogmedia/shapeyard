@@ -1,0 +1,353 @@
+// Image to keychain: turn a picture into a few flat colours, trace them into clean outlines,
+// and build a printable keychain (a base plate that follows the outline, each colour raised on
+// top as its own part, and a ring hole). Everything runs in the browser; the image never leaves it.
+// Written from scratch for Shapeyard: k-means colours, flood-fill background, pixel-edge tracing,
+// Douglas–Peucker simplifying and Chaikin smoothing.
+import * as THREE from 'three';
+
+/* ---------- 1. image -> pixels ---------- */
+/** Draw the image at a working size (long side `side` px) and return its pixels. */
+export function readImage(img, side = 480) {
+  const s = side / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
+  const w = Math.max(8, Math.round((img.naturalWidth || img.width) * s)), h = Math.max(8, Math.round((img.naturalHeight || img.height) * s));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0, w, h);
+  return g.getImageData(0, 0, w, h);
+}
+
+const dist2 = (d, i, r, g, b) => { const dr = d[i] - r, dg = d[i + 1] - g, db = d[i + 2] - b; return dr * dr + dg * dg + db * db; };
+
+/** Background pixels: see-through ones, plus (optionally) the colour around the edges, flood-filled inwards. */
+function backgroundMask(img, removeBg, tolerance) {
+  const { data: d, width: w, height: h } = img, n = w * h, bg = new Uint8Array(n);
+  for (let p = 0; p < n; p++) if (d[p * 4 + 3] < 128) bg[p] = 1;
+  bg.ref = null; // the removed background colour, if any (used to spot edge-blend colours)
+  if (!removeBg) return bg;
+  // typical edge colour: the median of the border pixels' channels
+  const border = [];
+  for (let x = 0; x < w; x++) border.push(x, x + (h - 1) * w);
+  for (let y = 0; y < h; y++) border.push(y * w, w - 1 + y * w);
+  const solid = border.filter(p => !bg[p]);
+  if (!solid.length) return bg;
+  const med = k => { const a = solid.map(p => d[p * 4 + k]).sort((x, y) => x - y); return a[a.length >> 1]; };
+  const R = med(0), G = med(1), B = med(2), tol2 = tolerance * tolerance;
+  bg.ref = [R, G, B];
+  const q = new Int32Array(n); let qh = 0, qt = 0;
+  for (const p of solid) if (!bg[p] && dist2(d, p * 4, R, G, B) <= tol2) { bg[p] = 1; q[qt++] = p; }
+  while (qh < qt) {
+    const p = q[qh++], x = p % w, y = (p / w) | 0;
+    for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const np = nx + ny * w;
+      if (!bg[np] && dist2(d, np * 4, R, G, B) <= tol2) { bg[np] = 1; q[qt++] = np; }
+    }
+  }
+  return bg;
+}
+
+/** k-means on the non-background pixels: a small palette and a label per pixel (-1 = background). */
+function quantize(img, bg, k) {
+  const { data: d, width: w, height: h } = img, n = w * h;
+  const fg = []; for (let p = 0; p < n; p++) if (!bg[p]) fg.push(p);
+  const labels = new Int16Array(n).fill(-1);
+  if (!fg.length) return { labels, palette: [] };
+  // sample for speed, seeded so the result is the same every time
+  let seed = 12345; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const sample = fg.length > 24000 ? Array.from({ length: 24000 }, () => fg[(rnd() * fg.length) | 0]) : fg;
+  k = Math.max(1, Math.min(k, sample.length));
+  // k-means++ start
+  const cent = [];
+  const first = sample[(rnd() * sample.length) | 0] * 4; cent.push([d[first], d[first + 1], d[first + 2]]);
+  const best = new Float64Array(sample.length).fill(Infinity);
+  while (cent.length < k) {
+    const c = cent[cent.length - 1]; let sum = 0;
+    for (let i = 0; i < sample.length; i++) { const v = dist2(d, sample[i] * 4, c[0], c[1], c[2]); if (v < best[i]) best[i] = v; sum += best[i]; }
+    if (sum === 0) break;
+    let r = rnd() * sum, pick = 0;
+    for (let i = 0; i < sample.length; i++) { r -= best[i]; if (r <= 0) { pick = i; break; } }
+    const o = sample[pick] * 4; cent.push([d[o], d[o + 1], d[o + 2]]);
+  }
+  const assign = o => { let bi = 0, bv = Infinity; for (let c = 0; c < cent.length; c++) { const v = dist2(d, o, cent[c][0], cent[c][1], cent[c][2]); if (v < bv) { bv = v; bi = c; } } return bi; };
+  for (let it = 0; it < 14; it++) {
+    const acc = cent.map(() => [0, 0, 0, 0]);
+    for (const p of sample) { const o = p * 4, c = assign(o), a = acc[c]; a[0] += d[o]; a[1] += d[o + 1]; a[2] += d[o + 2]; a[3]++; }
+    let moved = 0;
+    acc.forEach((a, c) => { if (!a[3]) return; const nc = [a[0] / a[3], a[1] / a[3], a[2] / a[3]]; moved += Math.abs(nc[0] - cent[c][0]) + Math.abs(nc[1] - cent[c][1]) + Math.abs(nc[2] - cent[c][2]); cent[c] = nc; });
+    if (moved < 1) break;
+  }
+  // "up to k colours": fold away colours that barely appear (soft edge pixels) or nearly match another one
+  for (;;) {
+    const counts = new Array(cent.length).fill(0);
+    for (const p of sample) counts[assign(p * 4)]++;
+    let drop = -1;
+    for (let c = 0; c < cent.length && drop < 0; c++) if (counts[c] < sample.length * 0.004) drop = c;
+    for (let a = 0; a < cent.length && drop < 0; a++) for (let b = a + 1; b < cent.length && drop < 0; b++) {
+      const dd = (cent[a][0] - cent[b][0]) ** 2 + (cent[a][1] - cent[b][1]) ** 2 + (cent[a][2] - cent[b][2]) ** 2;
+      if (dd < 30 * 30) drop = counts[a] < counts[b] ? a : b;
+    }
+    // a small colour sitting between two others is the blend along their shared edge (e.g. dark red
+    // between red and black): fold it in. Real colours (a yellow star, a white dot) don't sit in between.
+    const ends = bg.ref ? [...cent, bg.ref] : cent; // the removed background counts as an end too
+    for (let m = 0; m < cent.length && drop < 0; m++) {
+      if (counts[m] > sample.length * 0.1) continue;
+      for (let a = 0; a < ends.length && drop < 0; a++) for (let b = a + 1; b < ends.length && drop < 0; b++) {
+        if (a === m || b === m) continue;
+        const A = ends[a], B = ends[b], M = cent[m], ab = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], L = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+        if (L < 60 * 60) continue;
+        const t = ((M[0] - A[0]) * ab[0] + (M[1] - A[1]) * ab[1] + (M[2] - A[2]) * ab[2]) / L;
+        if (t < 0.12 || t > 0.88) continue;
+        // a real colour that's just close to one end (a white dot on a white background) isn't a blend
+        if (Math.hypot(M[0] - A[0], M[1] - A[1], M[2] - A[2]) < 40 || Math.hypot(M[0] - B[0], M[1] - B[1], M[2] - B[2]) < 40) continue;
+        const off = Math.hypot(M[0] - A[0] - t * ab[0], M[1] - A[1] - t * ab[1], M[2] - A[2] - t * ab[2]);
+        if (off < 28) drop = m;
+      }
+    }
+    if (drop < 0 || cent.length <= 1) break;
+    cent.splice(drop, 1);
+  }
+  for (const p of fg) labels[p] = assign(p * 4);
+  return { labels, palette: cent.map(c => c.map(v => Math.round(v))) };
+}
+
+/** Fold tiny specks (fewer than minPx pixels) into whatever surrounds them, then one majority smoothing pass. */
+function cleanup(labels, w, h, minPx, smooth) {
+  const n = w * h;
+  if (minPx > 0) {
+    for (let pass = 0; pass < 2; pass++) {
+      const seen = new Uint8Array(n), stack = new Int32Array(n);
+      for (let s = 0; s < n; s++) {
+        if (seen[s]) continue;
+        const lab = labels[s]; let top = 0, size = 0; stack[top++] = s; seen[s] = 1;
+        const comp = [], around = new Map();
+        while (top) {
+          const p = stack[--top]; comp.push(p); size++;
+          const x = p % w, y = (p / w) | 0;
+          for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            const np = nx + ny * w;
+            if (labels[np] === lab) { if (!seen[np]) { seen[np] = 1; stack[top++] = np; } }
+            else around.set(labels[np], (around.get(labels[np]) || 0) + 1);
+          }
+        }
+        if (size < minPx && around.size) {
+          let to = lab, most = -1; for (const [l, c] of around) if (c > most) { most = c; to = l; }
+          for (const p of comp) labels[p] = to;
+        }
+      }
+    }
+  }
+  if (smooth) {
+    const src = labels.slice();
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const counts = new Map();
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const l = src[x + dx + (y + dy) * w]; counts.set(l, (counts.get(l) || 0) + 1); }
+      let best = src[x + y * w], bc = 0; for (const [l, c] of counts) if (c > bc) { bc = c; best = l; }
+      if (bc >= 5) labels[x + y * w] = best;
+    }
+  }
+}
+
+/* ---------- 2. tracing ---------- */
+/** Outlines of a yes/no mask, along pixel edges (inside always on the right, in image coordinates).
+ *  Loops come back in pixel-corner coordinates; once y is flipped, outer edges are clockwise and holes counter-clockwise. */
+export function traceMask(mask, w, h) {
+  const W = w + 1, out = new Map(); // vertex -> edges starting there
+  const add = (x0, y0, x1, y1) => { const k = x0 + y0 * W; const e = { x0, y0, x1, y1, used: false }; (out.get(k) || out.set(k, []).get(k)).push(e); };
+  const at = (x, y) => x >= 0 && y >= 0 && x < w && y < h && mask[x + y * w];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!mask[x + y * w]) continue;
+    if (!at(x, y - 1)) add(x, y, x + 1, y);
+    if (!at(x + 1, y)) add(x + 1, y, x + 1, y + 1);
+    if (!at(x, y + 1)) add(x + 1, y + 1, x, y + 1);
+    if (!at(x - 1, y)) add(x, y + 1, x, y);
+  }
+  const loops = [];
+  for (const list of out.values()) for (const start of list) {
+    if (start.used) continue;
+    const pts = []; let e = start;
+    while (e && !e.used) {
+      e.used = true; pts.push([e.x0, e.y0]);
+      const cand = (out.get(e.x1 + e.y1 * W) || []).filter(c => !c.used);
+      if (cand.length <= 1) { e = cand[0]; continue; }
+      // a corner where two regions touch diagonally: always turn the same way so outlines never cross
+      const dx = e.x1 - e.x0, dy = e.y1 - e.y0;
+      e = cand.find(c => (c.x1 - c.x0) === -dy && (c.y1 - c.y0) === dx) || cand[0];
+    }
+    if (pts.length >= 4) loops.push(pts);
+  }
+  return loops;
+}
+/** Drop points on straight runs, then Douglas–Peucker to `eps` pixels. */
+function simplify(pts, eps) {
+  const p = pts.filter((q, i) => {
+    const a = pts[(i - 1 + pts.length) % pts.length], b = pts[(i + 1) % pts.length];
+    return (q[0] - a[0]) * (b[1] - q[1]) !== (q[1] - a[1]) * (b[0] - q[0]);
+  });
+  if (p.length < 4 || eps <= 0) return p;
+  const keep = new Uint8Array(p.length);
+  const dp = (i, j) => {
+    let max = 0, idx = -1; const [ax, ay] = p[i], [bx, by] = p[j % p.length], len = Math.hypot(bx - ax, by - ay) || 1;
+    for (let k = i + 1; k < j; k++) { const d = Math.abs((bx - ax) * (ay - p[k][1]) - (ax - p[k][0]) * (by - ay)) / len; if (d > max) { max = d; idx = k; } }
+    if (max > eps && idx > 0) { keep[idx] = 1; dp(i, idx); dp(idx, j); }
+  };
+  // split the loop at its two farthest-apart points
+  let far = 0, fd = 0; for (let k = 1; k < p.length; k++) { const d = (p[k][0] - p[0][0]) ** 2 + (p[k][1] - p[0][1]) ** 2; if (d > fd) { fd = d; far = k; } }
+  keep[0] = keep[far] = 1; dp(0, far); dp(far, p.length);
+  const r = p.filter((_, i) => keep[i]);
+  return r.length >= 3 ? r : p;
+}
+/** Chaikin corner cutting: rounds the pixel corners. */
+function smoothLoop(p, iters) {
+  for (let it = 0; it < iters; it++) {
+    const q = [];
+    for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; q.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]); }
+    p = q;
+  }
+  return p;
+}
+const area = p => { let a = 0; for (let i = 0; i < p.length; i++) { const [x0, y0] = p[i], [x1, y1] = p[(i + 1) % p.length]; a += x0 * y1 - x1 * y0; } return a / 2; };
+function inside(pt, poly) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+/** Loops (pixel corners) -> THREE.Shapes in mm, y up, with holes matched to their outlines. */
+function loopsToShapes(loops, toMM, opts) {
+  const polys = loops.map(l => smoothLoop(simplify(l, opts.simplify), opts.smooth ? 2 : 0).map(toMM)).filter(p => p.length >= 3);
+  const outers = [], holes = [];
+  // after flipping y, outer edges run clockwise (negative area) and holes counter-clockwise
+  for (const p of polys) { const a = area(p); if (Math.abs(a) < opts.minArea) continue; (a < 0 ? outers : holes).push({ p, a: Math.abs(a) }); }
+  outers.sort((x, y) => x.a - y.a);
+  const shapes = outers.map(o => ({ o, holes: [] }));
+  for (const h of holes) {
+    const host = shapes.find(s => s.o.a > h.a && inside(h.p[0], s.o.p));
+    if (host) host.holes.push(h.p);
+  }
+  return shapes.map(({ o, holes: hs }) => {
+    const s = new THREE.Shape(o.p.map(([x, y]) => new THREE.Vector2(x, y)));
+    for (const h of hs) s.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y))));
+    return s;
+  });
+}
+
+/* ---------- 3. the whole pipeline ---------- */
+/** opts: colors, removeBg, tolerance, specks (px), smoothEdges, simplify (px), smooth, width (mm),
+ *  base ('outline' | 'circle' | 'rounded' | 'none'), border, ring ('top' | 'left' | 'right' | 'none'), holeD, skip (Set of palette indexes) */
+export function analyze(img, opts) {
+  const { width: w, height: h } = img;
+  const bg = backgroundMask(img, opts.removeBg, opts.tolerance);
+  const { labels, palette } = quantize(img, bg, opts.colors);
+  cleanup(labels, w, h, opts.specks, opts.smoothEdges);
+  // art bounds and scale (px -> mm), from everything that isn't background
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (labels[x + y * w] >= 0) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return { labels, palette, empty: true, w, h };
+  const mmPerPx = opts.width / Math.max(1, x1 - x0 + 1);
+  return { labels, palette, w, h, box: [x0, y0, x1 + 1, y1 + 1], mmPerPx };
+}
+/** Base plate mask on a padded grid (room for the border and the ring), with the ring hole cut out. */
+function baseMask(a, opts) {
+  const { labels, w, h, box, mmPerPx } = a;
+  const pxB = Math.max(0, opts.border / mmPerPx), holeR = opts.holeD / 2 / mmPerPx, ringR = holeR + Math.max(1.6, opts.border) / mmPerPx;
+  const pad = Math.ceil(pxB + ringR * 2.2 + 4), W = w + pad * 2, H = h + pad * 2;
+  const m = new Uint8Array(W * H);
+  const art = new Uint8Array(W * H);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (labels[x + y * w] >= 0) art[x + pad + (y + pad) * W] = 1;
+  const [bx0, by0, bx1, by1] = box.map(v => v + pad), cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+  if (opts.base === 'outline') {
+    // grow the art outward by the border (two-pass distance transform)
+    const INF = 1e9, dist = new Float32Array(W * H).fill(INF);
+    for (let p = 0; p < W * H; p++) if (art[p]) dist[p] = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const p = x + y * W; let v = dist[p];
+      if (x > 0) v = Math.min(v, dist[p - 1] + 1); if (y > 0) v = Math.min(v, dist[p - W] + 1);
+      if (x > 0 && y > 0) v = Math.min(v, dist[p - W - 1] + 1.4142); if (x < W - 1 && y > 0) v = Math.min(v, dist[p - W + 1] + 1.4142);
+      dist[p] = v;
+    }
+    for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) {
+      const p = x + y * W; let v = dist[p];
+      if (x < W - 1) v = Math.min(v, dist[p + 1] + 1); if (y < H - 1) v = Math.min(v, dist[p + W] + 1);
+      if (x < W - 1 && y < H - 1) v = Math.min(v, dist[p + W + 1] + 1.4142); if (x > 0 && y < H - 1) v = Math.min(v, dist[p + W - 1] + 1.4142);
+      dist[p] = v;
+    }
+    for (let p = 0; p < W * H; p++) if (dist[p] <= pxB + 0.5) m[p] = 1;
+  } else if (opts.base === 'circle') {
+    let r = 0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (art[x + y * W]) r = Math.max(r, Math.hypot(x + .5 - cx, y + .5 - cy));
+    r += pxB;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (Math.hypot(x + .5 - cx, y + .5 - cy) <= r) m[x + y * W] = 1;
+  } else if (opts.base === 'rounded') {
+    const rx0 = bx0 - pxB, rx1 = bx1 + pxB, ry0 = by0 - pxB, ry1 = by1 + pxB, rr = Math.min(rx1 - rx0, ry1 - ry0) * 0.18 + pxB;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const px = x + .5, py = y + .5;
+      if (px < rx0 || px > rx1 || py < ry0 || py > ry1) continue;
+      const qx = Math.max(rx0 + rr - px, 0, px - (rx1 - rr)), qy = Math.max(ry0 + rr - py, 0, py - (ry1 - rr));
+      if (qx * qx + qy * qy <= rr * rr) m[x + y * W] = 1;
+    }
+  }
+  const hasBase = opts.base !== 'none';
+  // ring tab: a disc just outside the edge, joined to the plate, with the hole in the middle
+  let ring = null;
+  if (opts.ring !== 'none') {
+    const src = hasBase ? m : art;
+    let ex = cx, ey = cy, best = Infinity;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (!src[x + y * W]) continue;
+      const score = opts.ring === 'top' ? y + Math.abs(x + .5 - cx) * 0.15 : opts.ring === 'left' ? x + Math.abs(y + .5 - cy) * 0.15 : -x + Math.abs(y + .5 - cy) * 0.15;
+      if (score < best) { best = score; ex = x + .5; ey = y + .5; }
+    }
+    const wall = ringR - holeR, off = ringR - wall * 0.5;
+    const [ux, uy] = opts.ring === 'top' ? [0, -1] : opts.ring === 'left' ? [-1, 0] : [1, 0];
+    const rcx = ex + ux * off, rcy = ey + uy * off;
+    ring = { x: rcx, y: rcy, r: ringR, hole: holeR };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const px = x + .5 - rcx, py = y + .5 - rcy;
+      // disc, plus a band back into the plate so it's firmly attached
+      const along = px * -ux + py * -uy, across = Math.abs(px * uy - py * ux);
+      if (px * px + py * py <= ringR * ringR || (along >= 0 && along <= off + ringR && across <= ringR * 0.85)) m[x + y * W] = 1;
+    }
+    if (!hasBase) for (let p = 0; p < W * H; p++) if (art[p]) m[p] = 0; // ring only: keep it separate from the art
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x + .5 - rcx) ** 2 + (y + .5 - rcy) ** 2 <= holeR * holeR) m[x + y * W] = 0;
+  }
+  return { m, W, H, pad, ring };
+}
+/** Build the keychain parts: [{ name, color, geometry }] in mm, centred on the art, base on z = 0. */
+export function buildKeychain(a, opts) {
+  if (a.empty) return [];
+  const { labels, palette, w, h, box, mmPerPx } = a;
+  const cxPx = (box[0] + box[2]) / 2, cyPx = (box[1] + box[3]) / 2;
+  const sopts = { simplify: opts.simplify, smooth: opts.smooth, minArea: Math.max(0.05, (mmPerPx * mmPerPx) * 2) };
+  const parts = [];
+  const hasBase = opts.base !== 'none';
+  const baseT = hasBase ? opts.baseT : 0;
+  // base plate (and ring)
+  if (hasBase || opts.ring !== 'none') {
+    const { m, W, H, pad } = baseMask(a, opts);
+    const toMM = ([x, y]) => [(x - pad - cxPx) * mmPerPx, -(y - pad - cyPx) * mmPerPx];
+    const shapes = loopsToShapes(traceMask(m, W, H), toMM, sopts);
+    if (shapes.length) parts.push({ name: 'Keychain base', color: opts.baseColor, geometry: new THREE.ExtrudeGeometry(shapes, { depth: hasBase ? opts.baseT : opts.layerH, bevelEnabled: false, curveSegments: 1 }) }); // no base: the ring is as thick as the colours
+  }
+  // one raised part per colour
+  const toMM = ([x, y]) => [(x - cxPx) * mmPerPx, -(y - cyPx) * mmPerPx];
+  palette.forEach((col, i) => {
+    if (opts.skip?.has(i)) return;
+    const mask = new Uint8Array(w * h); let any = false;
+    for (let p = 0; p < w * h; p++) if (labels[p] === i) { mask[p] = 1; any = true; }
+    if (!any) return;
+    const shapes = loopsToShapes(traceMask(mask, w, h), toMM, sopts);
+    if (!shapes.length) return;
+    const g = new THREE.ExtrudeGeometry(shapes, { depth: opts.layerH, bevelEnabled: false, curveSegments: 1 });
+    g.translate(0, 0, baseT);
+    parts.push({ name: `Keychain colour ${parts.length}`, color: '#' + col.map(v => v.toString(16).padStart(2, '0')).join(''), geometry: g });
+  });
+  return parts;
+}
+/** Outline loops in image pixels, for the preview (base outline and ring). */
+export function previewOutline(a, opts) {
+  if (a.empty || (opts.base === 'none' && opts.ring === 'none')) return null;
+  const { m, W, H, pad, ring } = baseMask(a, opts);
+  return { loops: traceMask(m, W, H).map(l => simplify(l, 0.8).map(([x, y]) => [x - pad, y - pad])), ring: ring && { ...ring, x: ring.x - pad, y: ring.y - pad } };
+}

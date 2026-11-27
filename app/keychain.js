@@ -262,6 +262,19 @@ function simplify(pts, eps) {
   const r = p.filter((_, i) => keep[i]);
   return r.length >= 3 ? r : p;
 }
+/** Split segments longer than `max` so corner rounding stays small: Chaikin cuts a quarter of each edge,
+ *  so after simplifying, a corner between two long edges would be cut off by many pixels. */
+function densify(p, max, closed) {
+  if (!(max > 0) || p.length < 2) return p;
+  const q = [], n = closed ? p.length : p.length - 1;
+  for (let i = 0; i < n; i++) {
+    const a = p[i], b = p[(i + 1) % p.length], parts = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / max);
+    q.push(a);
+    for (let s = 1; s < parts; s++) q.push([a[0] + (b[0] - a[0]) * s / parts, a[1] + (b[1] - a[1]) * s / parts]);
+  }
+  if (!closed) q.push(p[p.length - 1]);
+  return q;
+}
 /** Chaikin corner cutting: rounds the pixel corners. */
 function smoothLoop(p, iters) {
   for (let it = 0; it < iters; it++) {
@@ -282,7 +295,8 @@ function inside(pt, poly) {
 }
 /** Loops (pixel corners) -> THREE.Shapes in mm, y up, with holes matched to their outlines. */
 function loopsToShapes(loops, toMM, opts) {
-  return polysToShapes(loops.map(l => smoothLoop(simplify(midsClosed(l), opts.simplify), opts.smooth ? 2 : 0).map(toMM)), opts.minArea, opts.mirrored);
+  const seg = opts.seg || Math.max(3, opts.simplify * 4);
+  return polysToShapes(loops.map(l => smoothLoop(densify(simplify(midsClosed(l), opts.simplify), opts.smooth ? seg : 0, true), opts.smooth ? 2 : 0).map(toMM)), opts.minArea, opts.mirrored);
 }
 /** Polygons in mm -> THREE.Shapes. `mirrored` (x flipped for face-down) swaps which way outer edges run. */
 function polysToShapes(polys, minArea, mirrored = false) {
@@ -359,6 +373,8 @@ function traceShared(map, w, h, regions, opts) {
     return v;
   };
   const vk = q => q[0] + q[1] * W, cache = new Map();
+  // longest straight piece before rounding: keeps the rounding of corners to a couple of pixels
+  const seg = opts.seg || Math.max(3, opts.simplify * 4);
   const closed = loop => {
     // canonical start (smallest corner) and direction, so the neighbour going the other way gets the same line
     let m = 0; for (let i = 1; i < loop.length; i++) if (vk(loop[i]) < vk(loop[m])) m = i;
@@ -366,7 +382,7 @@ function traceShared(map, w, h, regions, opts) {
     const rev = vk(c[1]) > vk(c[c.length - 1]);
     if (rev) c = [c[0], ...c.slice(1).reverse()];
     const key = `C${vk(c[0])}|${c.length}|${vk(c[c.length >> 1])}`;
-    let pr = cache.get(key); if (!pr) { pr = smoothLoop(simplify(midsClosed(c), opts.simplify), opts.smooth ? 2 : 0); cache.set(key, pr); }
+    let pr = cache.get(key); if (!pr) { pr = smoothLoop(densify(simplify(midsClosed(c), opts.simplify), opts.smooth ? seg : 0, true), opts.smooth ? 2 : 0); cache.set(key, pr); }
     return rev ? pr.slice().reverse() : pr;
   };
   const out = new Map();
@@ -389,7 +405,7 @@ function traceShared(map, w, h, regions, opts) {
         const canon = rev ? seg.slice().reverse() : seg;
         const ck = `${vk(canon[0])}|${vk(canon[canon.length - 1])}|${vk(canon[canon.length >> 1])}|${canon.length}`;
         let pr = cache.get(ck);
-        if (!pr) { pr = simplifyOpen(midsOpen(canon), opts.simplify); if (opts.smooth) pr = chaikinOpen(pr, 2); cache.set(ck, pr); }
+        if (!pr) { pr = simplifyOpen(midsOpen(canon), opts.simplify); if (opts.smooth) pr = chaikinOpen(densify(pr, seg, false), 2); cache.set(ck, pr); }
         const piece = rev ? pr.slice().reverse() : pr;
         for (let i = 0; i < piece.length - 1; i++) pts.push(piece[i]);
       }

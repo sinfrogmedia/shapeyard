@@ -1,6 +1,7 @@
-// Image to keychain: turn a picture into a few flat colours, trace them into clean outlines,
-// and build a printable keychain (a base plate that follows the outline, each colour raised on
-// top as its own part, and a ring hole). Everything runs in the browser; the image never leaves it.
+// Image to print: turn a picture into a few flat colours, trace them into clean outlines,
+// and build a print from it (a base plate that follows the outline, each colour raised on top as its
+// own part, and optionally a stroke, a keyring hole and a magnet pocket). Everything runs in the
+// browser; the image never leaves it.
 // Written from scratch for Shapeyard: k-means colours, flood-fill background, pixel-edge tracing,
 // Douglas–Peucker simplifying and Chaikin smoothing.
 import * as THREE from 'three';
@@ -398,8 +399,8 @@ function traceShared(map, w, h, regions, opts) {
       const pts = [];
       for (let s = 0; s < js.length; s++) {
         const i0 = js[s], i1 = js[(s + 1) % js.length], seg = [];
+        // (with a single junction this walks the whole loop and ends back on it, already closed)
         for (let i = i0; ; i = (i + 1) % n) { seg.push(loop[i]); if (i === i1 && seg.length > 1) break; }
-        if (i0 === i1 && js.length === 1) seg.push(loop[i0]);
         const a = vk(seg[0]), b = vk(seg[seg.length - 1]);
         const rev = a > b || (a === b && seg.length > 2 && vk(seg[1]) > vk(seg[seg.length - 2]));
         const canon = rev ? seg.slice().reverse() : seg;
@@ -565,28 +566,16 @@ export function analyze(img, opts) {
 /** Base plate mask on a padded grid (room for the border and the ring), with the ring hole cut out. */
 function baseMask(a, opts) {
   const { labels, w, h, box, mmPerPx } = a;
-  const pxB = Math.max(0, opts.border / mmPerPx), holeR = opts.holeD / 2 / mmPerPx, ringR = holeR + Math.max(1.6, opts.border) / mmPerPx;
+  const pxS = strokeWidth(opts) / mmPerPx; // the stroke sits around the art, the border around the stroke
+  const pxB = Math.max(0, opts.border / mmPerPx) + pxS, holeR = opts.holeD / 2 / mmPerPx, ringR = holeR + Math.max(1.6, opts.border) / mmPerPx;
   const pad = Math.ceil(pxB + ringR * 2.2 + 4), W = w + pad * 2, H = h + pad * 2;
   const m = new Uint8Array(W * H);
   const art = new Uint8Array(W * H);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (labels[x + y * w] >= 0) art[x + pad + (y + pad) * W] = 1;
   const [bx0, by0, bx1, by1] = box.map(v => v + pad), cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+  // exact distance from the art: round growth for the outline base and the stroke
+  const dist = opts.base === 'outline' || pxS > 0 ? edt(art, W, H) : null;
   if (opts.base === 'outline') {
-    // grow the art outward by the border (two-pass distance transform)
-    const INF = 1e9, dist = new Float32Array(W * H).fill(INF);
-    for (let p = 0; p < W * H; p++) if (art[p]) dist[p] = 0;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const p = x + y * W; let v = dist[p];
-      if (x > 0) v = Math.min(v, dist[p - 1] + 1); if (y > 0) v = Math.min(v, dist[p - W] + 1);
-      if (x > 0 && y > 0) v = Math.min(v, dist[p - W - 1] + 1.4142); if (x < W - 1 && y > 0) v = Math.min(v, dist[p - W + 1] + 1.4142);
-      dist[p] = v;
-    }
-    for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) {
-      const p = x + y * W; let v = dist[p];
-      if (x < W - 1) v = Math.min(v, dist[p + 1] + 1); if (y < H - 1) v = Math.min(v, dist[p + W] + 1);
-      if (x < W - 1 && y < H - 1) v = Math.min(v, dist[p + W + 1] + 1.4142); if (x > 0 && y < H - 1) v = Math.min(v, dist[p + W - 1] + 1.4142);
-      dist[p] = v;
-    }
     for (let p = 0; p < W * H; p++) if (dist[p] <= pxB + 0.5) m[p] = 1;
   } else if (opts.base === 'circle') {
     let r = 0; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (art[x + y * W]) r = Math.max(r, Math.hypot(x + .5 - cx, y + .5 - cy));
@@ -622,11 +611,56 @@ function baseMask(a, opts) {
       const along = px * -ux + py * -uy, across = Math.abs(px * uy - py * ux);
       if (px * px + py * py <= ringR * ringR || (along >= 0 && along <= off + ringR && across <= ringR * 0.85)) m[x + y * W] = 1;
     }
-    if (!hasBase) for (let p = 0; p < W * H; p++) if (art[p]) m[p] = 0; // ring only: keep it separate from the art
+    if (!hasBase) for (let p = 0; p < W * H; p++) if (art[p] || (pxS > 0 && dist[p] <= pxS + 0.5)) m[p] = 0; // ring only: keep it separate from the art
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x + .5 - rcx) ** 2 + (y + .5 - rcy) ** 2 <= holeR * holeR) m[x + y * W] = 0;
   }
-  return { m, W, H, pad, ring };
+  // stroke: the band around the art, inside the plate (or on its own when there's no base)
+  let stroke = null;
+  if (pxS > 0) {
+    stroke = new Uint8Array(W * H);
+    for (let p = 0; p < W * H; p++) if (!art[p] && dist[p] <= pxS + 0.5 && (m[p] || !hasBase)) stroke[p] = 1;
+  }
+  return { m, W, H, pad, ring, stroke };
 }
+const strokeWidth = opts => (opts.stroke && opts.strokeW > 0 ? opts.strokeW : 0);
+/** Magnet pocket in mm: centre (picture coordinates, y up, from the middle of the picture), radius, and z range
+ *  measured from the back of the base. null when off. */
+function magnetPocket(opts) {
+  if (!opts.magnet || !(opts.magnetD > 0) || !(opts.magnetT > 0)) return null;
+  const fit = Math.max(0, opts.magnetFit ?? 0.2);
+  const r = (opts.magnetD + fit) / 2, depth = Math.min(opts.magnetT + fit, opts.baseT);
+  const floor = opts.magnetHidden ? Math.max(0, (opts.baseT - depth) / 2) : 0;
+  return { x: opts.magnetX || 0, y: opts.magnetY || 0, r, z0: floor, z1: floor + depth };
+}
+/** Height (mm above the bed) to pause at for a hidden magnet: when the pocket is printed but not yet covered. */
+export function magnetPauseHeight(opts) {
+  const mp = magnetPocket(opts); if (!mp) return 0;
+  const faceDown = !!opts.faceDown && opts.base !== 'none';
+  return faceDown ? opts.layerH + opts.baseT - mp.z0 : mp.z1;
+}
+/** Problems with the magnet settings, in plain words (empty when fine). */
+export function magnetProblems(a, opts) {
+  const mp = magnetPocket(opts);
+  if (!mp || a.empty) return [];
+  const out = [];
+  const skin = 0.4; // keep at least two layers between the pocket and the face
+  if (opts.base === 'none') out.push('The magnet needs a base. Pick a base shape.');
+  else if (opts.magnetHidden ? mp.z1 - mp.z0 + 2 * skin > opts.baseT + 1e-6 : mp.z1 + skin > opts.baseT + 1e-6)
+    out.push(`The base is too thin for that magnet: make it at least ${fmt((mp.z1 - mp.z0) + (opts.magnetHidden ? 2 : 1) * skin)} mm thick.`);
+  if (opts.base !== 'none') {
+    // the pocket has to sit inside the plate with a little wall all round
+    const B = baseMask(a, opts), { mmPerPx, box } = a, cx = (box[0] + box[2]) / 2 + B.pad, cy = (box[1] + box[3]) / 2 + B.pad;
+    const px = cx + mp.x / mmPerPx, py = cy - mp.y / mmPerPx, R = (mp.r + 0.8) / mmPerPx;
+    let outside = false;
+    for (let k = 0; k < 32 && !outside; k++) {
+      const x = Math.round(px + Math.cos(k / 16 * Math.PI) * R), y = Math.round(py + Math.sin(k / 16 * Math.PI) * R);
+      if (x < 0 || y < 0 || x >= B.W || y >= B.H || !B.m[x + y * B.W]) outside = true;
+    }
+    if (outside) out.push('The magnet would poke out of the edge. Move it or make the picture bigger.');
+  }
+  return out;
+}
+const fmt = v => String(Math.round(v * 10) / 10);
 /** Build the keychain parts: [{ name, color, geometry }] in mm, centred on the art, base on z = 0. */
 export function buildKeychain(a, opts) {
   if (a.empty) return [];
@@ -637,45 +671,70 @@ export function buildKeychain(a, opts) {
   const minArea = Math.max(0.05, (mmPerPx * mmPerPx) * 2);
   const raised = palette.map((_, i) => i).filter(i => !opts.skip?.has(i));
   // one label map on a padded grid: raised colours, the base plate around them (and the ring), outside
-  const B = hasBase || opts.ring !== 'none' ? baseMask(a, opts) : null;
+  const hasStroke = strokeWidth(opts) > 0;
+  const B = hasBase || opts.ring !== 'none' || hasStroke ? baseMask(a, opts) : null;
   const pad = B ? B.pad : 0, W = w + pad * 2, H = h + pad * 2;
   const map = new Int16Array(W * H).fill(OUT);
-  if (B) for (let p = 0; p < W * H; p++) if (B.m[p]) map[p] = BASE;
+  if (B && (hasBase || opts.ring !== 'none')) for (let p = 0; p < W * H; p++) if (B.m[p]) map[p] = BASE;
+  if (B?.stroke) for (let p = 0; p < W * H; p++) if (B.stroke[p]) map[p] = STROKE;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const l = labels[x + y * w], q = x + pad + (y + pad) * W;
     if (l >= 0 && raised.includes(l) && !(B && !B.m[q] && hasBase)) map[q] = l;
   }
   const regions = raised.map(l => [l, v => v === l]);
-  if (B) regions.push(['base', v => v !== OUT]);          // the whole plate outline
+  if (hasStroke) regions.push(['stroke', v => v === STROKE]);
+  if (hasBase || opts.ring !== 'none') regions.push(['base', v => v !== OUT && (hasBase || v === BASE)]); // the whole plate outline
   if (faceDown) regions.push(['face', v => v === BASE]);  // the plate's face layer around the colours
   const traced = traceShared(map, W, H, regions, { ...opts, simplify: opts.simplify * (a.scale || 1) });
   const toMM = ([x, y]) => [sx * (x - pad - cxPx) * mmPerPx, -(y - pad - cyPx) * mmPerPx];
   const shapesOf = key => polysToShapes((traced.get(key) || []).map(l => l.map(toMM)), minArea, faceDown);
   const extrude = (shapes, depth, z) => { const g = new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false, curveSegments: 1 }); if (z) g.translate(0, 0, z); return g; };
-  const parts = [];
-  if (B) {
+  const parts = [], colourZ = faceDown || !hasBase ? 0 : opts.baseT;
+  if (B && (hasBase || opts.ring !== 'none')) {
     const plate = shapesOf('base');
     if (plate.length) {
       let g;
       if (!hasBase) g = extrude(plate, opts.layerH, 0); // ring only: as thick as the colours
-      else if (!faceDown) g = extrude(plate, opts.baseT, 0);
       else {
-        // face down: the colours fill the first layers, the plate fills around them, then the body on top
-        const face = shapesOf('face'), body = extrude(plate, opts.baseT, opts.layerH);
-        g = face.length ? mergeGeo([extrude(face, opts.layerH, 0), body]) : body;
+        // the body, in slabs so a magnet pocket can be left open at the back or hidden inside
+        const mp = magnetPocket(opts), z0 = faceDown ? opts.layerH : 0, top = z0 + opts.baseT, slabs = [];
+        const slab = (shapes, a0, a1) => { if (a1 - a0 > 1e-4) slabs.push(extrude(shapes, a1 - a0, a0)); };
+        if (!mp) slab(plate, z0, top);
+        else {
+          // the back is the bottom when printed face up, and the top when printed face down
+          const [p0, p1] = faceDown ? [top - mp.z1, top - mp.z0] : [z0 + mp.z0, z0 + mp.z1];
+          const holed = withHole(plate, sx * mp.x, mp.y, mp.r);
+          slab(plate, z0, p0); slab(holed, p0, p1); slab(plate, p1, top);
+        }
+        if (faceDown) { const face = shapesOf('face'); if (face.length) slabs.unshift(extrude(face, opts.layerH, 0)); }
+        g = slabs.length === 1 ? slabs[0] : mergeGeo(slabs);
       }
-      parts.push({ name: 'Keychain base', color: opts.baseColor, geometry: g });
+      parts.push({ name: 'Print base', color: opts.baseColor, geometry: g });
     }
+  }
+  if (hasStroke) {
+    const shapes = shapesOf('stroke');
+    if (shapes.length) parts.push({ name: 'Print stroke', color: opts.strokeColor || '#111111', geometry: extrude(shapes, opts.layerH, colourZ) });
   }
   raised.forEach(i => {
     const shapes = shapesOf(i);
     if (!shapes.length) return;
     parts.push({
-      name: `Keychain colour ${parts.length}`, color: '#' + palette[i].map(v => v.toString(16).padStart(2, '0')).join(''),
-      geometry: extrude(shapes, opts.layerH, faceDown || !hasBase ? 0 : opts.baseT),
+      name: `Print colour ${i + 1}`, color: '#' + palette[i].map(v => v.toString(16).padStart(2, '0')).join(''),
+      geometry: extrude(shapes, opts.layerH, colourZ),
     });
   });
   return parts;
+}
+const STROKE = 1001;
+/** Copies of the plate shapes with a round hole (the magnet pocket) added to the shape it sits in. */
+function withHole(shapes, x, y, r) {
+  const ring = []; for (let k = 0; k < 64; k++) ring.push(new THREE.Vector2(x + Math.cos(k / 32 * Math.PI) * r, y + Math.sin(k / 32 * Math.PI) * r));
+  return shapes.map(s => {
+    const c = s.clone();
+    if (inside([x, y], s.getPoints().map(v => [v.x, v.y]))) c.holes.push(new THREE.Path(ring));
+    return c;
+  });
 }
 /** Join extruded pieces into one geometry (all non-indexed, same attributes). */
 function mergeGeo(list) {
@@ -689,7 +748,15 @@ function mergeGeo(list) {
   return out;
 }/** Outline loops in image pixels, for the preview (base outline and ring). */
 export function previewOutline(a, opts) {
-  if (a.empty || (opts.base === 'none' && opts.ring === 'none')) return null;
-  const { m, W, H, pad, ring } = baseMask(a, opts);
-  return { loops: traceMask(m, W, H).map(l => simplify(l, 0.8).map(([x, y]) => [x - pad, y - pad])), ring: ring && { ...ring, x: ring.x - pad, y: ring.y - pad } };
+  const hasStroke = strokeWidth(opts) > 0;
+  if (a.empty || (opts.base === 'none' && opts.ring === 'none' && !hasStroke)) return null;
+  const { m, W, H, pad, ring, stroke } = baseMask(a, opts);
+  const loopsOf = mask => traceMask(mask, W, H).map(l => simplify(l, 0.8).map(([x, y]) => [x - pad, y - pad]));
+  const mp = magnetPocket(opts), cx = (a.box[0] + a.box[2]) / 2, cy = (a.box[1] + a.box[3]) / 2;
+  return {
+    loops: opts.base === 'none' && opts.ring === 'none' ? [] : loopsOf(m),
+    stroke: stroke ? loopsOf(stroke) : [],
+    ring: ring && { ...ring, x: ring.x - pad, y: ring.y - pad },
+    magnet: mp && opts.base !== 'none' ? { x: cx + mp.x / a.mmPerPx, y: cy - mp.y / a.mmPerPx, r: mp.r / a.mmPerPx } : null,
+  };
 }

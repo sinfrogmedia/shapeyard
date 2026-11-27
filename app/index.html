@@ -42,7 +42,8 @@
       <button class="tb icon" data-cmd="delete" data-icon="trash" title="Delete (Del)"></button>
       <div class="sep"></div>
       <button class="tb icon" data-cmd="showAll" data-icon="bulb" title="Show all hidden objects"></button>
-      <button class="tb icon" data-cmd="group" data-icon="group" title="Group: merge solids and cut holes (Ctrl+G)"></button>
+      <button class="tb icon" data-cmd="group" data-icon="group" title="Group: merge into one solid, one colour, and cut holes (Ctrl+G)"></button>
+      <button class="tb icon" data-cmd="groupColors" data-icon="groupColors" title="Group, keep colours: move them together, each part keeps its colour"></button>
       <button class="tb icon" data-cmd="ungroup" data-icon="ungroup" title="Ungroup (Ctrl+Shift+G)"></button>
       <button class="tb align-btn" data-cmd="alignMode" id="alignBtn" data-icon="align" title="Align: hover a dot to preview, click to line up; click a part to line the others up to it (L)"><span>Align</span></button>
       <div class="menu-wrap">
@@ -69,7 +70,7 @@
           <button data-cmd="pattern">Pattern / array…</button>
           <button data-cmd="scalePct">Scale by percent…</button>
           <button data-cmd="lid">Make lid for box…</button>
-          <button data-cmd="keychain">Image to keychain…</button>
+          <button data-cmd="imageToPrint">Image to print…</button>
           <hr>
           <button data-cmd="cmdk">Search all commands… <kbd>Ctrl+K</kbd></button>
         </div>
@@ -104,7 +105,7 @@
         <hr>
         <button data-cmd="saveFile">Save design file (.json)</button>
         <button data-cmd="import">Import 3MF / STL / OBJ / design…</button>
-        <button data-cmd="keychain">Image to keychain…</button>
+        <button data-cmd="imageToPrint">Image to print…</button>
       </div>
     </div>
     <div class="menu-wrap" id="acctWrap" hidden>

@@ -37,6 +37,7 @@ const ICONS = {
   duplicate: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/><path d="M14 11v6M11 14h6"/>',
   trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/>',
   group: '<path d="M3 7V3h4M17 3h4v4M21 17v4h-4M7 21H3v-4"/><rect x="7" y="7" width="10" height="10" rx="1"/>',
+  groupColors: '<path d="M3 7V3h4M17 3h4v4M21 17v4h-4M7 21H3v-4"/><rect x="7" y="7" width="5" height="10" rx="1"/><rect x="12" y="7" width="5" height="10" rx="1" fill="currentColor" fill-opacity=".45"/>',
   ungroup: '<rect x="3" y="3" width="10" height="10" rx="1"/><rect x="11" y="11" width="10" height="10" rx="1"/>',
   move: '<path d="M12 2v20M2 12h20"/><path d="m9 5 3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/>',
   rotate: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
@@ -816,8 +817,12 @@ function getRawGroup(children, mode = 'union') {
     if (seen.has(k)) return false;
     seen.add(k); return true;
   });
-  if (mode === 'colors') {
-    e = makeRawEntry(colorGroupGeo(parts));
+  // keep colours; or merge parts that already fit together exactly (Image to print), which CSG would choke on
+  const tiles = mode === 'union' && parts.every(c => !c.hole && isTile(c));
+  if (mode === 'colors' || tiles) {
+    const geo = colorGroupGeo(parts);
+    if (tiles && geo.attributes.color) geo.deleteAttribute('color');
+    e = makeRawEntry(geo);
     rawGroupCache.set(key, e);
     evictCaches();
     return e;
@@ -2656,12 +2661,15 @@ function groupSelection(mode = 'union') {
   if (sel.length < min) return toast(`Select ${min === 1 ? 'at least one object' : 'two or more objects'} first`, 'warn');
   if (sel.some(o => o.locked)) return toast('Unlock objects first', 'warn');
   if (mode !== 'union' && mode !== 'colors' && sel.every(o => o.hole)) return toast('Select at least one solid', 'warn');
-  // keychain parts are made to fit together exactly: merging them would lose their colours (and is very slow)
-  const auto = mode === 'union' && sel.some(o => o.params?.kc || /^Keychain (base|colour)/.test(o.name)) && new Set(sel.filter(o => !o.hole).map(o => o.color.toLowerCase())).size > 1;
-  if (auto) mode = 'colors';
   const g = makeGroup(sel, mode);
-  if (g) { replaceObjects(sel, [g]); if (auto) toast('Grouped with each part keeping its colour'); }
+  if (g) {
+    replaceObjects(sel, [g]);
+    if (mode === 'union' && new Set(sel.filter(o => !o.hole).map(o => o.color.toLowerCase())).size > 1)
+      toast('Merged into one colour. Undo and use “Group, keep colours” to keep each part’s colour.');
+  }
 }
+/** Parts made by Image to print fit together exactly (shared edges, no overlaps), so joining them needs no CSG. */
+const isTile = o => !!o.params?.kc || /^(Keychain|Print) (base|colour|stroke)/.test(o.name || '');
 
 /* --- one-click engrave / emboss: find the part the selection sits on (along its own up axis),
    sink it in, and merge. Works for text placed on a wall with the workplane, logos, any shape. --- */
@@ -3757,7 +3765,7 @@ $('#adminModal').addEventListener('pointerdown', e => { if (e.target.id === 'adm
    UI: toolbar, palette, inspector, outline, status
    ===================================================================== */
 /* =====================================================================
-   Image to keychain: pick a picture, it becomes a few flat colours traced into outlines, and a keychain
+   Image to print: pick a picture, it becomes a few flat colours traced into outlines, and a keychain
    is built from them (base that follows the outline, each colour raised as its own part, ring hole).
    The picture is processed here in the browser and never uploaded. Logic lives in keychain.js.
    ===================================================================== */
@@ -3768,7 +3776,7 @@ function openKeychainTool() {
   const rng = (name, label, min, max, step, value) => `<label class="dlg-f kc-range"><span>${label} <b data-out="${name}">${value}</b></span><input type="range" name="${name}" min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
   const chk = (name, label, on = true) => `<label class="kc-check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}> ${label}</label>`;
   d.innerHTML = `<form class="modal-card dialog-card kc-card" novalidate>
-    <header><h2>Image to keychain</h2><button type="button" class="tb icon" data-kc="close" title="Close">${icon('x')}</button></header>
+    <header><h2>Image to print</h2><button type="button" class="tb icon" data-kc="close" title="Close">${icon('x')}</button></header>
     <div class="kc-body">
       <div class="kc-left">
         <label class="kc-drop"><input type="file" accept="image/*" hidden>
@@ -3786,17 +3794,27 @@ function openKeychainTool() {
         ${rng('simplify', 'Simplify outlines', 0, 4, 0.25, 1)}
         ${chk('smoothEdges', 'Tidy jagged edges')} ${chk('smooth', 'Round off corners')}
         <div class="dlg-row">${num('minLine', 'Thinnest line (mm)', 0.8, 'min="0" step="0.1" title="Outlines thinner than this grow so the slicer can print them (0 = off). About two nozzle widths works well."')}</div>
-        <h4>Keychain</h4>
+        <h4>Print</h4>
         <div class="dlg-row">${num('width', 'Picture width (mm)', 40, 'min="5" max="250"')}${num('layerH', 'Colour height (mm)', 0.6, 'min="0.1"')}</div>
         <label class="dlg-f"><span>Base</span><select name="base"><option value="outline">Follows the outline</option><option value="circle">Circle</option><option value="rounded">Rounded rectangle</option><option value="none">No base</option></select></label>
         <div class="dlg-row">${num('border', 'Border (mm)', 2, 'min="0"')}${num('baseT', 'Base thickness (mm)', 2.4, 'min="0.4"')}</div>
-        <div class="dlg-row"><label class="dlg-f"><span>Keyring hole</span><select name="ring"><option value="top">Top</option><option value="left">Left</option><option value="right">Right</option><option value="none">None</option></select></label>${num('holeD', 'Hole size (mm)', 4, 'min="1.5"')}</div>
         <label class="dlg-f"><span>Base colour</span><input type="color" name="baseColor" value="#f4f4f4"></label>
+        ${chk('stroke', 'Add a stroke (an outline around the picture)', false)}
+        <div class="kc-more" data-for="stroke" hidden><div class="dlg-row">${num('strokeW', 'Stroke width (mm)', 1.5, 'min="0.4" step="0.1"')}<label class="dlg-f"><span>Stroke colour</span><input type="color" name="strokeColor" value="#ffffff"></label></div></div>
+        ${chk('addRing', 'Add a keyring hole', false)}
+        <div class="kc-more" data-for="addRing" hidden><div class="dlg-row"><label class="dlg-f"><span>Where</span><select name="ring"><option value="top">Top</option><option value="left">Left</option><option value="right">Right</option></select></label>${num('holeD', 'Hole size (mm)', 4, 'min="1.5"')}</div></div>
+        ${chk('magnet', 'Add a magnet pocket', false)}
+        <div class="kc-more" data-for="magnet" hidden>
+          <div class="dlg-row">${num('magnetD', 'Magnet width (mm)', 10, 'min="1" step="0.1" title="The magnet’s diameter"')}${num('magnetT', 'Magnet thickness (mm)', 2, 'min="0.5" step="0.1"')}</div>
+          <div class="dlg-row">${num('magnetX', 'Move right (mm)', 0, 'step="0.5" title="From the middle of the picture, as you look at the picture. Negative moves it left."')}${num('magnetY', 'Move up (mm)', 0, 'step="0.5" title="From the middle of the picture. Negative moves it down."')}</div>
+          <div class="dlg-row"><label class="dlg-f"><span>Pocket</span><select name="magnetHidden"><option value="0">Open at the back</option><option value="1">Hidden inside (pause to drop it in)</option></select></label>${num('magnetFit', 'Extra room (mm)', 0.2, 'min="0" step="0.05" title="Added to the width and depth so the magnet fits"')}</div>
+          <p class="muted small kc-magnote"></p>
+        </div>
         ${chk('faceDown', 'Print face down (picture on the bed)', false)}
         <p class="muted small kc-facenote" hidden>The colours print flat against the bed, flush with the base, for a smooth face. The model is mirrored so it reads right once you flip it over.</p>
       </div>
     </div>
-    <div class="dlg-actions"><button type="button" class="btn" data-kc="close">Cancel</button><button type="submit" class="btn accent" disabled>Make keychain</button></div>
+    <div class="dlg-actions"><button type="button" class="btn" data-kc="close">Cancel</button><button type="submit" class="btn accent" disabled>Make it</button></div>
   </form>`;
   d.classList.remove('hidden');
   const form = $('form', d), cv = $('canvas', form), fileIn = $('input[type=file]', form), make = $('button[type=submit]', form);
@@ -3809,10 +3827,22 @@ function openKeychainTool() {
       colors: Math.round(n('colors')), removeBg: f.removeBg.checked, tolerance: n('tolerance'), specks: Math.round(n('specks')),
       smoothEdges: f.smoothEdges.checked, simplify: n('simplify'), smooth: f.smooth.checked,
       width: Math.max(5, n('width') || 40), layerH: Math.max(0.1, n('layerH') || 0.6), base: f.base.value,
-      border: Math.max(0, n('border') || 0), baseT: Math.max(0.4, n('baseT') || 2.4), ring: f.ring.value,
+      border: Math.max(0, n('border') || 0), baseT: Math.max(0.4, n('baseT') || 2.4), ring: f.addRing.checked ? (f.ring.value || 'top') : 'none',
       holeD: Math.max(1.5, n('holeD') || 4), baseColor: f.baseColor.value, skip,
       minLine: Math.max(0, n('minLine') || 0), faceDown: f.faceDown.checked,
+      stroke: f.stroke.checked, strokeW: Math.max(0.4, n('strokeW') || 1.5), strokeColor: f.strokeColor.value,
+      magnet: f.magnet.checked, magnetD: Math.max(1, n('magnetD') || 10), magnetT: Math.max(0.5, n('magnetT') || 2),
+      magnetX: n('magnetX') || 0, magnetY: n('magnetY') || 0, magnetHidden: f.magnetHidden.value === '1', magnetFit: Math.max(0, n('magnetFit') || 0),
     };
+  };
+  // remember the settings for next time (this browser only)
+  const SAVE_KEY = 'shapeyard.imageToPrint';
+  try {
+    const saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    if (saved) for (const [k, v] of Object.entries(saved)) { const el = form.elements[k]; if (!el || el.type === 'file') continue; if (el.type === 'checkbox') el.checked = !!v; else el.value = v; }
+  } catch { /* storage off: defaults */ }
+  const remember = () => {
+    try { const o = {}; for (const el of form.elements) if (el.name && el.type !== 'file') o[el.name] = el.type === 'checkbox' ? el.checked : el.value; localStorage.setItem(SAVE_KEY, JSON.stringify(o)); } catch { /* ignore */ }
   };
   const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
   function redraw() {
@@ -3825,6 +3855,7 @@ function openKeychainTool() {
     $$('[data-out]', form).forEach(b => { b.textContent = form.elements[b.dataset.out].value; });
     form.elements.tolerance.closest('label').style.opacity = o.removeBg ? 1 : .45;
     $('.kc-facenote', form).hidden = !o.faceDown;
+    $$('.kc-more', form).forEach(el => { el.hidden = !form.elements[el.dataset.for].checked; });
     form.elements.faceDown.closest('label').style.opacity = o.base === 'none' ? .45 : 1;
     $('.kc-pal', form).innerHTML = a.palette.map((c, i) => `<button type="button" class="kc-sw ${skip.has(i) ? 'off' : ''}" data-i="${i}" style="background:${hex(c)}" title="${skip.has(i) ? 'Flat (not raised): click to raise it' : 'Raised: click to leave it flat'}"></button>`).join('');
     $$('.kc-sw', form).forEach(b => { b.onclick = () => { const i = +b.dataset.i; skip.has(i) ? skip.delete(i) : skip.add(i); redraw(); }; });
@@ -3833,17 +3864,17 @@ function openKeychainTool() {
     const out = KC.previewOutline(a, o);
     // what's actually built: the base outline (with its ring), or just the art when there's no base
     let [x0, y0, x1, y1] = a.box;
-    for (const l of out?.loops || []) for (const [x, y] of l) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    for (const l of [...(out?.loops || []), ...(out?.stroke || [])]) for (const [x, y] of l) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     const sc = Math.min(560 / (x1 - x0), 420 / (y1 - y0), 3);
     cv.width = Math.ceil((x1 - x0) * sc) + 8; cv.height = Math.ceil((y1 - y0) * sc) + 8; cv.hidden = false;
     const g = cv.getContext('2d'), T = (x, y) => [(x - x0) * sc + 4, (y - y0) * sc + 4];
     g.clearRect(0, 0, cv.width, cv.height);
-    if (out) {
-      g.beginPath();
-      for (const l of out.loops) l.forEach(([x, y], i) => { const [px, py] = T(x, y); i ? g.lineTo(px, py) : g.moveTo(px, py); });
-      g.closePath(); g.fillStyle = o.base === 'none' ? 'rgba(255,255,255,.25)' : o.baseColor; g.fill('evenodd');
+    const path = loops => { g.beginPath(); for (const l of loops) { l.forEach(([x, y], i) => { const [px, py] = T(x, y); i ? g.lineTo(px, py) : g.moveTo(px, py); }); g.closePath(); } };
+    if (out?.loops.length) {
+      path(out.loops); g.fillStyle = o.base === 'none' ? 'rgba(255,255,255,.25)' : o.baseColor; g.fill('evenodd');
       g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 1.5; g.stroke();
     }
+    if (out?.stroke.length) { path(out.stroke); g.fillStyle = o.strokeColor; g.fill('evenodd'); }
     const img = g.createImageData(a.w, a.h);
     for (let p = 0; p < a.w * a.h; p++) {
       const l = a.labels[p]; if (l < 0 || skip.has(l)) continue;
@@ -3851,13 +3882,29 @@ function openKeychainTool() {
     }
     const tmp = document.createElement('canvas'); tmp.width = a.w; tmp.height = a.h; tmp.getContext('2d').putImageData(img, 0, 0);
     g.imageSmoothingEnabled = false; const [ix, iy] = T(0, 0); g.drawImage(tmp, ix, iy, a.w * sc, a.h * sc);
+    // the magnet pocket, drawn as if you could see through the picture
+    if (out?.magnet) {
+      const [mx, my] = T(out.magnet.x, out.magnet.y);
+      g.beginPath(); g.arc(mx, my, out.magnet.r * sc, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(80,140,255,.28)'; g.fill(); g.setLineDash([5, 4]); g.strokeStyle = '#3d8bfd'; g.lineWidth = 2; g.stroke(); g.setLineDash([]);
+    }
     // overall size in mm
     const wmm = (x1 - x0) * a.mmPerPx, hmm = (y1 - y0) * a.mmPerPx;
-    const raised = a.palette.length - skip.size;
+    const raised = a.palette.length - skip.size + (o.stroke ? 1 : 0);
     $('.kc-info', form).textContent = `About ${fmt(wmm)} × ${fmt(hmm)} mm · ${raised} raised colour${raised === 1 ? '' : 's'} · ${o.base === 'none' ? 'no base' : 'base ' + fmt(o.baseT) + ' mm'}. Your picture stays on this device.`;
+    // magnet: plain-words problems, or where to pause for a hidden one
+    const note = $('.kc-magnote', form);
+    if (o.magnet) {
+      const probs = KC.magnetProblems(a, o);
+      note.classList.toggle('kc-warn', probs.length > 0);
+      note.textContent = probs.length ? probs.join(' ') : o.magnetHidden
+        ? `Pause the print at ${fmt(KC.magnetPauseHeight(o))} mm (in your slicer, add a pause at that height) and drop the magnet in. Check which way up it goes first.`
+        : 'The pocket is open at the back. Glue the magnet in after printing.';
+    }
     make.disabled = false;
   }
-  const later = () => { clearTimeout(timer); timer = setTimeout(redraw, 90); };
+  const later = () => { clearTimeout(timer); timer = setTimeout(() => { redraw(); remember(); }, 90); };
+  $$('.kc-more', form).forEach(el => { el.hidden = !form.elements[el.dataset.for].checked; });
   form.addEventListener('input', later); form.addEventListener('change', later);
   function load(file) {
     if (!file || !/^image\//.test(file.type)) return toast('Choose a picture file (PNG, JPG, GIF, WebP or SVG)', 'warn');
@@ -3874,26 +3921,28 @@ function openKeychainTool() {
   form.onsubmit = e => {
     e.preventDefault();
     if (!analysis || analysis.empty) return;
-    let parts;
-    try { parts = KC.buildKeychain(analysis, opts()); } catch (err) { console.error(err); return toast('Couldn’t build the keychain from that picture', 'error'); }
+    let parts; const o0 = opts();
+    remember();
+    try { parts = KC.buildKeychain(analysis, o0); } catch (err) { console.error(err); return toast('Couldn’t make a print from that picture', 'error'); }
     if (!parts.length) return toast('Nothing to build. Try more colours or less cleanup.', 'warn');
     const tx = snapV(orbit.target.x), ty = snapV(orbit.target.y), added = [];
     for (const pt of parts) {
       const g = pt.geometry.index ? pt.geometry.toNonIndexed() : pt.geometry;
       g.computeBoundingBox(); const b = g.boundingBox;
       const o = addImported(g, pt.name, { batch: true, name: pt.name, color: pt.color, pos: [tx + (b.min.x + b.max.x) / 2, ty + (b.min.y + b.max.y) / 2, b.min.z] });
-      if (o) o.params.kc = 1; // Group keeps a keychain's colours
+      if (o) o.params.kc = 1; // parts made to fit together exactly: grouping them never needs the slow CSG
       if (o) added.push(o);
     }
     selection.clear(); added.forEach(o => selection.add(o.id));
     apply();
     d.classList.add('hidden');
     setTimeout(() => fitView(true), 60);
-    toast(`Keychain added: ${added.length} part${added.length === 1 ? '' : 's'}. Each colour is its own part for multi-colour printing.`);
+    const pause = o0.magnet && o0.magnetHidden && o0.base !== 'none' ? ` Remember to pause at ${fmt(KC.magnetPauseHeight(o0))} mm for the magnet.` : '';
+    toast(`Added ${added.length} part${added.length === 1 ? '' : 's'}: each colour is its own part for multi-colour printing.${pause}`);
   };
 }
 
-const COMMANDS = {  designs: openModal, closeModal, undo, redo, keychain: openKeychainTool,
+const COMMANDS = {  designs: openModal, closeModal, undo, redo, keychain: openKeychainTool, imageToPrint: openKeychainTool,
   acctMenu: () => { const m = $('#acctMenu'), was = m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', !was); },
   signOut, changePassword, adminPanel: openAdmin, closeAdmin: () => $('#adminModal').classList.add('hidden'),
   copy: copySelection, paste, duplicate: () => duplicateSelection(true), delete: deleteSelection,
@@ -3973,7 +4022,7 @@ function showContextMenu(x, y) {
   const anyGroup = sel.some(o => o.type === 'group');
   m.innerHTML = n ? `<div class="ctx-label">${n === 1 ? esc(sel[0].name) : n + ' objects'}</div>
       ${it('duplicate', 'Duplicate')}${it('hole', sel.every(o => o.hole) ? 'Make solid' : 'Make hole')}
-      ${it('group', 'Group', n > 1)}${it('groupColors', 'Group, keep colours', n > 1)}${it('ungroup', 'Ungroup', anyGroup)}${it('intersect', 'Intersect', n > 1)}${it('hull', 'Hull')}
+      ${it('group', 'Group, one colour', n > 1)}${it('groupColors', 'Group, keep colours', n > 1)}${it('ungroup', 'Ungroup', anyGroup)}${it('intersect', 'Intersect', n > 1)}${it('hull', 'Hull')}
       <hr>${it('hollow', 'Hollow…', n === 1)}${it('split', 'Split…', n === 1)}${it('pattern', 'Pattern…')}${it('scalePct', 'Scale by percent…')}${it('lid', 'Make lid…', n === 1)}${it('engrave', 'Engrave into the part below', n === 1)}${it('emboss', 'Emboss onto the part below', n === 1)}
       <hr>${it('mirrorX', 'Mirror X')}${it('mirrorY', 'Mirror Y')}${it('drop', 'Drop to bed')}${it('hide', 'Hide')}${it('lock', sel.every(o => o.locked) ? 'Unlock' : 'Lock')}
       <hr>${it('delete', 'Delete')}`
@@ -4005,13 +4054,13 @@ function commandList() {
     { name: 'Draw box', key: 'B', run: () => setTool('drawBox') }, { name: 'Draw cylinder', key: 'C', run: () => setTool('drawCyl') },
     { name: 'Workplane on a face', key: 'W', run: () => setTool('workplane') }, { name: 'Reset workplane to bed', run: () => { resetWorkplane(); scheduleSave(); } },
     { name: 'Ruler / measure', key: 'R', run: () => setTool('measure') }, { name: 'Select tool', key: 'V', run: () => setTool('select') },
-    { name: 'Group', key: 'Ctrl+G', run: () => groupSelection(), when: sel }, { name: 'Ungroup', key: 'Ctrl+Shift+G', run: ungroupSelection, when: sel },
+    { name: 'Group, merge into one colour', key: 'Ctrl+G', run: () => groupSelection(), when: sel }, { name: 'Ungroup', key: 'Ctrl+Shift+G', run: ungroupSelection, when: sel },
     { name: 'Group, keep colours', run: () => groupSelection('colors'), when: sel },
     { name: 'Intersect', run: () => groupSelection('intersect'), when: sel }, { name: 'Hull (convex skin)', run: () => groupSelection('hull'), when: sel },
     { name: 'Hollow / shell…', run: hollowSelection, when: sel }, { name: 'Split with a plane…', run: splitSelection, when: sel },
     { name: 'Pattern / array…', run: patternSelection, when: sel }, { name: 'Scale by percent…', run: scaleSelection, when: sel },
     { name: 'Make lid for box…', run: makeLid, when: sel },
-    { name: 'Image to keychain…', run: openKeychainTool },
+    { name: 'Image to print…', run: openKeychainTool },
     { name: 'Engrave into the part it sits on', run: () => engraveSelection('engrave'), when: sel }, { name: 'Emboss onto the part it sits on', run: () => engraveSelection('emboss'), when: sel },
     { name: 'Spread evenly along X', run: () => distribute(0), when: sel }, { name: 'Spread evenly along Y', run: () => distribute(1), when: sel },
     { name: 'Toggle hole / solid', key: 'H', run: () => setHole(!selectedObjs().every(o => o.hole)), when: sel },
@@ -4074,7 +4123,7 @@ function updateToolbar() {
   dis('redo', history.index >= history.stack.length - 1);
   dis('copy', !n); dis('duplicate', !n); dis('delete', !n || sel.every(o => o.locked));
   dis('paste', !clipboard);
-  dis('group', n < 2);
+  dis('group', n < 2); dis('groupColors', n < 2);
   dis('ungroup', !sel.some(o => o.type === 'group'));
   dis('alignMode', n < 1); dis('mirrorMenu', !n); dis('drop', !n);
   dis('showAll', !state.objects.some(o => o.hidden));
@@ -4284,7 +4333,9 @@ function renderInspector() {
     <div class="type" style="margin:-6px 0 10px 10px">${typeLabel(o)}</div>
     <fieldset ${o.locked ? 'disabled' : ''} style="border:0;padding:0;margin:0">
     ${holeSeg(o.hole, o.color)}
-    ${colorRow(o.color)}
+    ${o.type === 'group' && ['union', 'colors'].includes(o.params?.mode || 'union') && !o.hole
+      ? `<div class="seg" title="Keep colours: each part keeps its own colour. One colour: everything is merged into one solid."><button data-gmode="colors" class="${o.params?.mode === 'colors' ? 'on' : ''}">Keep colours</button><button data-gmode="union" class="${o.params?.mode === 'colors' ? '' : 'on'}">One colour</button></div>` : ''}
+    ${o.params?.mode === 'colors' ? '<p class="muted small">Each part keeps its own colour. Ungroup to change one.</p>' : colorRow(o.color)}
     ${params ? `<h4>Properties</h4>${params}` : ''}
     <h4>Shape modifiers</h4>
     <div class="mods">${modsHTML}</div>
@@ -4319,6 +4370,14 @@ function renderInspector() {
   const cur = () => getObj(o.id);
   $('[data-k="name"]', el).addEventListener('change', e => { const x = cur(); if (!x) return; x.name = e.target.value.trim() || typeLabel(x); apply(); });
   $('#lockAspect', el).addEventListener('change', e => { lockAspect = e.target.checked; });
+  $$('[data-gmode]', el).forEach(b => b.addEventListener('click', () => {
+    const x = cur(); if (!x || x.locked) return;
+    const mode = b.dataset.gmode, was = x.params?.mode || 'union';
+    if (mode === was) return;
+    if (x.name === GROUP_LABELS[was]) x.name = GROUP_LABELS[mode];
+    x.params = mode === 'union' ? {} : { mode };
+    inspectorKey = ''; apply();
+  }));
   $('#engraveDepth', el)?.addEventListener('change', e => { const v = parseFloat(e.target.value); if (v > 0) { state.settings.engraveDepth = rnd(v, 2); scheduleSave(); } });
   $$('input[data-k="dims"], input[data-k="pos"], input[data-k="rot"]', el).forEach(inp => inp.addEventListener('change', () => {
     const x = cur(); if (!x) return;

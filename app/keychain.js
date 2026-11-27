@@ -56,7 +56,10 @@ function quantize(img, bg, k) {
   // sample for speed, seeded so the result is the same every time
   let seed = 12345; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
   const sample = fg.length > 24000 ? Array.from({ length: 24000 }, () => fg[(rnd() * fg.length) | 0]) : fg;
-  k = Math.max(1, Math.min(k, sample.length));
+  const want = Math.max(1, k);
+  // look for extra colours: edge blends use up slots and are folded away below, and a real colour
+  // (a darker red next to a brighter red) shouldn't lose its slot to them
+  k = Math.max(1, Math.min(want * 2 + 2, 16, sample.length));
   // k-means++ start
   const cent = [];
   const first = sample[(rnd() * sample.length) | 0] * 4; cent.push([d[first], d[first + 1], d[first + 2]]);
@@ -90,8 +93,24 @@ function quantize(img, bg, k) {
     // a small colour sitting between two others is the blend along their shared edge (e.g. dark red
     // between red and black): fold it in. Real colours (a yellow star, a white dot) don't sit in between.
     const ends = bg.ref ? [...cent, bg.ref] : cent; // the removed background counts as an end too
+    // ...but only if it really is a thin band: a colour with solid areas (a dark red sock next to a bright
+    // red bow) is a real colour even when it sits between two others
+    let solid = null;
     for (let m = 0; m < cent.length && drop < 0; m++) {
       if (counts[m] > sample.length * 0.1) continue;
+      if (!solid) {
+        const lab = new Int16Array(n).fill(-1); for (const p of fg) lab[p] = assign(p * 4);
+        const tot = new Array(cent.length).fill(0), core = new Array(cent.length).fill(0);
+        const R = Math.max(2, Math.round(Math.max(w, h) / 400));
+        for (let y = R; y < h - R; y++) for (let x = R; x < w - R; x++) {
+          const p = x + y * w, l = lab[p]; if (l < 0) continue; tot[l]++;
+          let all = true;
+          for (let dy = -R; dy <= R && all; dy++) for (let dx = -R; dx <= R; dx++) if (lab[p + dx + dy * w] !== l) { all = false; break; }
+          if (all) core[l]++;
+        }
+        solid = tot.map((t, i) => (t ? core[i] / t : 0));
+      }
+      if (solid[m] > 0.25) continue;
       for (let a = 0; a < ends.length && drop < 0; a++) for (let b = a + 1; b < ends.length && drop < 0; b++) {
         if (a === m || b === m) continue;
         const A = ends[a], B = ends[b], M = cent[m], ab = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], L = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
@@ -99,13 +118,29 @@ function quantize(img, bg, k) {
         const t = ((M[0] - A[0]) * ab[0] + (M[1] - A[1]) * ab[1] + (M[2] - A[2]) * ab[2]) / L;
         if (t < 0.12 || t > 0.88) continue;
         // a real colour that's just close to one end (a white dot on a white background) isn't a blend
-        if (Math.hypot(M[0] - A[0], M[1] - A[1], M[2] - A[2]) < 40 || Math.hypot(M[0] - B[0], M[1] - B[1], M[2] - B[2]) < 40) continue;
+        // (an edge band has no solid middle at all, so a colour with even a little is kept)
+        if (solid[m] > 0.05 && (Math.hypot(M[0] - A[0], M[1] - A[1], M[2] - A[2]) < 40 || Math.hypot(M[0] - B[0], M[1] - B[1], M[2] - B[2]) < 40)) continue;
         const off = Math.hypot(M[0] - A[0] - t * ab[0], M[1] - A[1] - t * ab[1], M[2] - A[2] - t * ab[2]);
         if (off < 28) drop = m;
       }
     }
     if (drop < 0 || cent.length <= 1) break;
     cent.splice(drop, 1);
+  }
+  // still more than asked for: merge the two closest colours until it fits
+  if (cent.length > want) {
+    const counts = new Array(cent.length).fill(0);
+    for (const p of sample) counts[assign(p * 4)]++;
+    while (cent.length > want) {
+      let ba = 0, bb = 1, bd = Infinity;
+      for (let a = 0; a < cent.length; a++) for (let b = a + 1; b < cent.length; b++) {
+        const dd = (cent[a][0] - cent[b][0]) ** 2 + (cent[a][1] - cent[b][1]) ** 2 + (cent[a][2] - cent[b][2]) ** 2;
+        if (dd < bd) { bd = dd; ba = a; bb = b; }
+      }
+      const ca = counts[ba], cb = counts[bb], t = ca + cb || 1;
+      cent[ba] = cent[ba].map((v, i) => (v * ca + cent[bb][i] * cb) / t); counts[ba] = ca + cb;
+      cent.splice(bb, 1); counts.splice(bb, 1);
+    }
   }
   for (const p of fg) labels[p] = assign(p * 4);
   return { labels, palette: cent.map(c => c.map(v => Math.round(v))) };
@@ -388,7 +423,23 @@ function edt(feature, w, h) {
 }
 /** Colour areas thinner than 2 × minHalf px (outlines, stitches) grow into the colour next to them, just
  *  enough to reach that width, so the slicer prints them as solid lines. The background is never covered. */
-function thicken(labels, w, h, minHalf) {
+const PENDING = -32000;
+/** A thin band of colour l whose colour sits between the two colours on either side of it (dark red between
+ *  bright red and black) is the soft edge between them, not a drawn line. */
+function isBlendBand(l, around, palette, bgRef) {
+  const sides = [...around].filter(([o]) => o !== PENDING).sort((a, b) => b[1] - a[1]);
+  const total = sides.reduce((s, [, c]) => s + c, 0);
+  if (sides.length < 2 || (sides[0][1] + sides[1][1]) < total * 0.8 || sides[1][1] < total * 0.15) return false;
+  const col = o => (o < 0 ? bgRef : palette[o]);
+  const A = col(sides[0][0]), B = col(sides[1][0]), M = palette[l];
+  if (!A || !B || !M) return false;
+  const ab = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], L = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+  if (L < 60 * 60) return false;
+  const t = ((M[0] - A[0]) * ab[0] + (M[1] - A[1]) * ab[1] + (M[2] - A[2]) * ab[2]) / L;
+  if (t < 0.08 || t > 0.92) return false;
+  return Math.hypot(M[0] - A[0] - t * ab[0], M[1] - A[1] - t * ab[1], M[2] - A[2] - t * ab[2]) < 40;
+}
+function thicken(labels, w, h, minHalf, palette, bgRef) {
   if (!(minHalf > 0.75)) return;
   const n = w * h, ids = [...new Set(labels)].filter(l => l >= 0), plan = [];
   for (const l of ids) {
@@ -405,26 +456,27 @@ function thicken(labels, w, h, minHalf) {
     const seen = new Uint8Array(n), stack = new Int32Array(n), drop = [];
     for (let s = 0; s < n; s++) {
       if (!thin[s] || seen[s]) continue;
-      const comp = []; let top = 0, touches = false, sum = 0; stack[top++] = s; seen[s] = 1;
+      const comp = [], around = new Map(); let top = 0, touches = false, sum = 0; stack[top++] = s; seen[s] = 1;
       while (top) {
         const p = stack[--top]; comp.push(p); sum += dIn[p];
         const x = p % w;
         for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
-          if (q < 0 || q >= n || !inside[q]) continue;
+          if (q < 0 || q >= n) continue;
+          if (!inside[q]) { const o = labels[q]; if (o !== PENDING) around.set(o, (around.get(o) || 0) + 1); continue; }
           if (thin[q]) { if (!seen[q]) { seen[q] = 1; stack[top++] = q; } } else touches = true;
         }
       }
       const length = comp.length / Math.max(1, 2 * sum / comp.length);
-      if (touches && length < 3 * minHalf) for (const p of comp) { thin[p] = 0; drop.push(p); }
+      if ((touches && length < 3 * minHalf) || isBlendBand(l, around, palette, bgRef)) for (const p of comp) { thin[p] = 0; drop.push(p); }
     }
     if (drop.length) {
-      for (const p of drop) labels[p] = -32000; // pending: takes the colour next to it
+      for (const p of drop) labels[p] = PENDING; // pending: takes the colour next to it
       let left = drop;
       for (let pass = 0; left.length && pass < 4 * minHalf + 8; pass++) {
         const next = [], set = [];
         for (const p of left) {
           const x = p % w; let to = null;
-          for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) if (q >= 0 && q < n && labels[q] !== l && labels[q] !== -32000) { to = labels[q]; break; }
+          for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) if (q >= 0 && q < n && labels[q] !== l && labels[q] !== PENDING) { to = labels[q]; break; }
           if (to === null) next.push(p); else set.push([p, to]);
         }
         for (const [p, to] of set) labels[p] = to;
@@ -489,7 +541,7 @@ export function analyze(img, opts) {
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (labels[x + y * w] >= 0) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   if (x1 < 0) return { labels, palette, empty: true, w, h };
   const mmPerPx = opts.width / Math.max(1, x1 - x0 + 1);
-  thicken(labels, w, h, (opts.minLine || 0) / 2 / mmPerPx);
+  thicken(labels, w, h, (opts.minLine || 0) / 2 / mmPerPx, palette, bg.ref);
   // about 0.12 mm of rounding: well under the thinnest line, so lines survive
   if (opts.smoothEdges) smoothLabels(labels, w, h, Math.min(0.12 / mmPerPx, Math.max(0.6, (opts.minLine || 0.8) / mmPerPx / 5)));
   return { labels, palette, w, h, box: [x0, y0, x1 + 1, y1 + 1], mmPerPx, scale: k };

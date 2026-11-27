@@ -7,7 +7,7 @@ import * as THREE from 'three';
 
 /* ---------- 1. image -> pixels ---------- */
 /** Draw the image at a working size (long side `side` px) and return its pixels. */
-export function readImage(img, side = 480) {
+export function readImage(img, side = 640) {
   const s = side / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
   const w = Math.max(8, Math.round((img.naturalWidth || img.width) * s)), h = Math.max(8, Math.round((img.naturalHeight || img.height) * s));
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -217,10 +217,14 @@ function inside(pt, poly) {
 }
 /** Loops (pixel corners) -> THREE.Shapes in mm, y up, with holes matched to their outlines. */
 function loopsToShapes(loops, toMM, opts) {
-  const polys = loops.map(l => smoothLoop(simplify(l, opts.simplify), opts.smooth ? 2 : 0).map(toMM)).filter(p => p.length >= 3);
+  return polysToShapes(loops.map(l => smoothLoop(simplify(l, opts.simplify), opts.smooth ? 2 : 0).map(toMM)), opts.minArea, opts.mirrored);
+}
+/** Polygons in mm -> THREE.Shapes. `mirrored` (x flipped for face-down) swaps which way outer edges run. */
+function polysToShapes(polys, minArea, mirrored = false) {
+  polys = polys.filter(p => p.length >= 3);
   const outers = [], holes = [];
-  // after flipping y, outer edges run clockwise (negative area) and holes counter-clockwise
-  for (const p of polys) { const a = area(p); if (Math.abs(a) < opts.minArea) continue; (a < 0 ? outers : holes).push({ p, a: Math.abs(a) }); }
+  // after flipping y, outer edges run clockwise (negative area) and holes counter-clockwise (the other way round when mirrored)
+  for (const p of polys) { const a = area(p) * (mirrored ? -1 : 1); if (Math.abs(a) < minArea) continue; (a < 0 ? outers : holes).push({ p, a: Math.abs(a) }); }
   outers.sort((x, y) => x.a - y.a);
   const shapes = outers.map(o => ({ o, holes: [] }));
   for (const h of holes) {
@@ -232,6 +236,143 @@ function loopsToShapes(loops, toMM, opts) {
     for (const h of hs) s.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y))));
     return s;
   });
+}
+
+/* ---------- shared borders: neighbouring colours use exactly the same edge ---------- */
+const OUT = -32768, BASE = 1000;
+/** Douglas–Peucker on an open line, ends kept. */
+function simplifyOpen(pts, eps) {
+  if (pts.length <= 2) return pts.slice();
+  const p = pts.filter((q, i) => {
+    if (i === 0 || i === pts.length - 1) return true;
+    const a = pts[i - 1], b = pts[i + 1];
+    return (q[0] - a[0]) * (b[1] - q[1]) !== (q[1] - a[1]) * (b[0] - q[0]);
+  });
+  if (p.length <= 2 || eps <= 0) return p;
+  const keep = new Uint8Array(p.length); keep[0] = keep[p.length - 1] = 1;
+  const dp = (i, j) => {
+    let max = 0, idx = -1; const [ax, ay] = p[i], [bx, by] = p[j], len = Math.hypot(bx - ax, by - ay);
+    for (let k = i + 1; k < j; k++) {
+      const d = len < 1e-9 ? Math.hypot(p[k][0] - ax, p[k][1] - ay) : Math.abs((bx - ax) * (ay - p[k][1]) - (ax - p[k][0]) * (by - ay)) / len;
+      if (d > max) { max = d; idx = k; }
+    }
+    if (max > eps && idx > 0) { keep[idx] = 1; dp(i, idx); dp(idx, j); }
+  };
+  dp(0, p.length - 1);
+  return p.filter((_, i) => keep[i]);
+}
+/** Chaikin on an open line, ends kept. */
+function chaikinOpen(p, iters) {
+  for (let it = 0; it < iters && p.length > 2; it++) {
+    const q = [p[0]];
+    for (let i = 0; i < p.length - 1; i++) {
+      const a = p[i], b = p[i + 1];
+      if (i > 0) q.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25]);
+      if (i < p.length - 2) q.push([a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]);
+    }
+    q.push(p[p.length - 1]); p = q;
+  }
+  return p;
+}
+/** Trace regions of one label map so every border between two of them is simplified and smoothed once
+ *  and used by both sides: no hairline gaps or overlaps between colours. `regions` is a list of
+ *  [key, test(label) -> bool]. Returns Map(key -> loops in grid pixels). */
+function traceShared(map, w, h, regions, opts) {
+  const W = w + 1, at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h) ? OUT : map[x + y * w];
+  const jc = new Map();
+  const isJ = (x, y) => {
+    const k = x + y * W; let v = jc.get(k);
+    if (v === undefined) {
+      const a = at(x - 1, y - 1), b = at(x, y - 1), c = at(x - 1, y), d = at(x, y), s = new Set([a, b, c, d]);
+      v = s.size >= 3 || (s.size === 2 && a === d && b === c); // three colours meet, or a diagonal touch
+      jc.set(k, v);
+    }
+    return v;
+  };
+  const vk = q => q[0] + q[1] * W, cache = new Map();
+  const closed = loop => {
+    // canonical start (smallest corner) and direction, so the neighbour going the other way gets the same line
+    let m = 0; for (let i = 1; i < loop.length; i++) if (vk(loop[i]) < vk(loop[m])) m = i;
+    let c = loop.slice(m).concat(loop.slice(0, m));
+    const rev = vk(c[1]) > vk(c[c.length - 1]);
+    if (rev) c = [c[0], ...c.slice(1).reverse()];
+    const key = `C${vk(c[0])}|${c.length}|${vk(c[c.length >> 1])}`;
+    let pr = cache.get(key); if (!pr) { pr = smoothLoop(simplify(c, opts.simplify), opts.smooth ? 2 : 0); cache.set(key, pr); }
+    return rev ? [pr[0], ...pr.slice(1).reverse()] : pr;
+  };
+  const out = new Map();
+  for (const [key, test] of regions) {
+    const mask = new Uint8Array(w * h); let any = false;
+    for (let i = 0; i < w * h; i++) if (test(map[i])) { mask[i] = 1; any = true; }
+    if (!any) continue;
+    const loops = [];
+    for (const loop of traceMask(mask, w, h)) {
+      const n = loop.length, js = [];
+      for (let i = 0; i < n; i++) if (isJ(loop[i][0], loop[i][1])) js.push(i);
+      if (!js.length) { loops.push(closed(loop)); continue; }
+      const pts = [];
+      for (let s = 0; s < js.length; s++) {
+        const i0 = js[s], i1 = js[(s + 1) % js.length], seg = [];
+        for (let i = i0; ; i = (i + 1) % n) { seg.push(loop[i]); if (i === i1 && seg.length > 1) break; }
+        if (i0 === i1 && js.length === 1) seg.push(loop[i0]);
+        const a = vk(seg[0]), b = vk(seg[seg.length - 1]);
+        const rev = a > b || (a === b && seg.length > 2 && vk(seg[1]) > vk(seg[seg.length - 2]));
+        const canon = rev ? seg.slice().reverse() : seg;
+        const ck = `${vk(canon[0])}|${vk(canon[canon.length - 1])}|${vk(canon[canon.length >> 1])}|${canon.length}`;
+        let pr = cache.get(ck);
+        if (!pr) { pr = simplifyOpen(canon, opts.simplify); if (opts.smooth) pr = chaikinOpen(pr, 2); cache.set(ck, pr); }
+        const piece = rev ? pr.slice().reverse() : pr;
+        for (let i = 0; i < piece.length - 1; i++) pts.push(piece[i]);
+      }
+      if (pts.length >= 3) loops.push(pts);
+    }
+    out.set(key, loops);
+  }
+  return out;
+}
+
+/* ---------- thin lines: make them wide enough to print ---------- */
+/** Chamfer distance (px) from every pixel to the nearest pixel where src is 0 (src = 1 inside). */
+function distInside(src, w, h) {
+  const n = w * h, d = new Float32Array(n);
+  for (let p = 0; p < n; p++) d[p] = src[p] ? 1e9 : 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const p = x + y * w; if (!d[p]) continue; let v = d[p];
+    v = Math.min(v, x > 0 ? d[p - 1] + 1 : 1, y > 0 ? d[p - w] + 1 : 1, x > 0 && y > 0 ? d[p - w - 1] + 1.4142 : 1.4142, x < w - 1 && y > 0 ? d[p - w + 1] + 1.4142 : 1.4142);
+    d[p] = v;
+  }
+  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
+    const p = x + y * w; if (!d[p]) continue; let v = d[p];
+    v = Math.min(v, x < w - 1 ? d[p + 1] + 1 : 1, y < h - 1 ? d[p + w] + 1 : 1, x < w - 1 && y < h - 1 ? d[p + w + 1] + 1.4142 : 1.4142, x > 0 && y < h - 1 ? d[p + w - 1] + 1.4142 : 1.4142);
+    d[p] = v;
+  }
+  return d;
+}
+/** Colour areas thinner than 2 × minHalf px (outlines, stitches) grow into the colour next to them,
+ *  so the slicer can print them instead of breaking them up. The background is never covered. */
+function thicken(labels, w, h, minHalf) {
+  if (!(minHalf > 0.75)) return;
+  const n = w * h, r = Math.ceil(minHalf), ids = [...new Set(labels)].filter(l => l >= 0);
+  const info = ids.map(l => {
+    const m = new Uint8Array(n); for (let p = 0; p < n; p++) m[p] = labels[p] === l ? 1 : 0;
+    const d = distInside(m, w, h);
+    // local thickness: the deepest point within reach (square max filter, rows then columns)
+    const t1 = new Float32Array(n), t2 = new Float32Array(n);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let mx = 0; for (let k = Math.max(0, x - r); k <= Math.min(w - 1, x + r); k++) mx = Math.max(mx, d[k + y * w]); t1[x + y * w] = mx; }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let mx = 0; for (let k = Math.max(0, y - r); k <= Math.min(h - 1, y + r); k++) mx = Math.max(mx, t1[x + k * w]); t2[x + y * w] = mx; }
+    const thin = new Uint8Array(n); let count = 0;
+    for (let p = 0; p < n; p++) if (m[p] && t2[p] < minHalf) { thin[p] = 1; count++; }
+    return { l, thin, count };
+  }).filter(o => o.count).sort((a, b) => b.count - a.count);
+  const locked = new Uint8Array(n);
+  for (const { l, thin } of info) {
+    const notThin = new Uint8Array(n); for (let p = 0; p < n; p++) notThin[p] = thin[p] ? 0 : 1;
+    const reach = distInside(notThin, w, h); // distance to the nearest thin pixel
+    for (let p = 0; p < n; p++) {
+      if (thin[p]) { locked[p] = 1; continue; }
+      if (reach[p] <= r && labels[p] >= 0 && labels[p] !== l && !locked[p]) { labels[p] = l; locked[p] = 1; }
+    }
+  }
 }
 
 /* ---------- 3. the whole pipeline ---------- */
@@ -247,6 +388,7 @@ export function analyze(img, opts) {
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (labels[x + y * w] >= 0) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   if (x1 < 0) return { labels, palette, empty: true, w, h };
   const mmPerPx = opts.width / Math.max(1, x1 - x0 + 1);
+  thicken(labels, w, h, (opts.minLine || 0) / 2 / mmPerPx);
   return { labels, palette, w, h, box: [x0, y0, x1 + 1, y1 + 1], mmPerPx };
 }
 /** Base plate mask on a padded grid (room for the border and the ring), with the ring hole cut out. */
@@ -319,33 +461,62 @@ export function buildKeychain(a, opts) {
   if (a.empty) return [];
   const { labels, palette, w, h, box, mmPerPx } = a;
   const cxPx = (box[0] + box[2]) / 2, cyPx = (box[1] + box[3]) / 2;
-  const sopts = { simplify: opts.simplify, smooth: opts.smooth, minArea: Math.max(0.05, (mmPerPx * mmPerPx) * 2) };
-  const parts = [];
-  const hasBase = opts.base !== 'none';
-  const baseT = hasBase ? opts.baseT : 0;
-  // base plate (and ring)
-  if (hasBase || opts.ring !== 'none') {
-    const { m, W, H, pad } = baseMask(a, opts);
-    const toMM = ([x, y]) => [(x - pad - cxPx) * mmPerPx, -(y - pad - cyPx) * mmPerPx];
-    const shapes = loopsToShapes(traceMask(m, W, H), toMM, sopts);
-    if (shapes.length) parts.push({ name: 'Keychain base', color: opts.baseColor, geometry: new THREE.ExtrudeGeometry(shapes, { depth: hasBase ? opts.baseT : opts.layerH, bevelEnabled: false, curveSegments: 1 }) }); // no base: the ring is as thick as the colours
+  const hasBase = opts.base !== 'none', faceDown = !!opts.faceDown && hasBase;
+  const sx = faceDown ? -1 : 1; // face down: mirrored so the picture reads right once the keychain is flipped over
+  const minArea = Math.max(0.05, (mmPerPx * mmPerPx) * 2);
+  const raised = palette.map((_, i) => i).filter(i => !opts.skip?.has(i));
+  // one label map on a padded grid: raised colours, the base plate around them (and the ring), outside
+  const B = hasBase || opts.ring !== 'none' ? baseMask(a, opts) : null;
+  const pad = B ? B.pad : 0, W = w + pad * 2, H = h + pad * 2;
+  const map = new Int16Array(W * H).fill(OUT);
+  if (B) for (let p = 0; p < W * H; p++) if (B.m[p]) map[p] = BASE;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const l = labels[x + y * w], q = x + pad + (y + pad) * W;
+    if (l >= 0 && raised.includes(l) && !(B && !B.m[q] && hasBase)) map[q] = l;
   }
-  // one raised part per colour
-  const toMM = ([x, y]) => [(x - cxPx) * mmPerPx, -(y - cyPx) * mmPerPx];
-  palette.forEach((col, i) => {
-    if (opts.skip?.has(i)) return;
-    const mask = new Uint8Array(w * h); let any = false;
-    for (let p = 0; p < w * h; p++) if (labels[p] === i) { mask[p] = 1; any = true; }
-    if (!any) return;
-    const shapes = loopsToShapes(traceMask(mask, w, h), toMM, sopts);
+  const regions = raised.map(l => [l, v => v === l]);
+  if (B) regions.push(['base', v => v !== OUT]);          // the whole plate outline
+  if (faceDown) regions.push(['face', v => v === BASE]);  // the plate's face layer around the colours
+  const traced = traceShared(map, W, H, regions, opts);
+  const toMM = ([x, y]) => [sx * (x - pad - cxPx) * mmPerPx, -(y - pad - cyPx) * mmPerPx];
+  const shapesOf = key => polysToShapes((traced.get(key) || []).map(l => l.map(toMM)), minArea, faceDown);
+  const extrude = (shapes, depth, z) => { const g = new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false, curveSegments: 1 }); if (z) g.translate(0, 0, z); return g; };
+  const parts = [];
+  if (B) {
+    const plate = shapesOf('base');
+    if (plate.length) {
+      let g;
+      if (!hasBase) g = extrude(plate, opts.layerH, 0); // ring only: as thick as the colours
+      else if (!faceDown) g = extrude(plate, opts.baseT, 0);
+      else {
+        // face down: the colours fill the first layers, the plate fills around them, then the body on top
+        const face = shapesOf('face'), body = extrude(plate, opts.baseT, opts.layerH);
+        g = face.length ? mergeGeo([extrude(face, opts.layerH, 0), body]) : body;
+      }
+      parts.push({ name: 'Keychain base', color: opts.baseColor, geometry: g });
+    }
+  }
+  raised.forEach(i => {
+    const shapes = shapesOf(i);
     if (!shapes.length) return;
-    const g = new THREE.ExtrudeGeometry(shapes, { depth: opts.layerH, bevelEnabled: false, curveSegments: 1 });
-    g.translate(0, 0, baseT);
-    parts.push({ name: `Keychain colour ${parts.length}`, color: '#' + col.map(v => v.toString(16).padStart(2, '0')).join(''), geometry: g });
+    parts.push({
+      name: `Keychain colour ${parts.length}`, color: '#' + palette[i].map(v => v.toString(16).padStart(2, '0')).join(''),
+      geometry: extrude(shapes, opts.layerH, faceDown || !hasBase ? 0 : opts.baseT),
+    });
   });
   return parts;
 }
-/** Outline loops in image pixels, for the preview (base outline and ring). */
+/** Join extruded pieces into one geometry (all non-indexed, same attributes). */
+function mergeGeo(list) {
+  const geos = list.map(g => (g.index ? g.toNonIndexed() : g));
+  const total = geos.reduce((s, g) => s + g.attributes.position.count, 0), out = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'uv']) {
+    const size = geos[0].attributes[name].itemSize, arr = new Float32Array(total * size); let o = 0;
+    for (const g of geos) { arr.set(g.attributes[name].array, o); o += g.attributes[name].array.length; }
+    out.setAttribute(name, new THREE.BufferAttribute(arr, size));
+  }
+  return out;
+}/** Outline loops in image pixels, for the preview (base outline and ring). */
 export function previewOutline(a, opts) {
   if (a.empty || (opts.base === 'none' && opts.ring === 'none')) return null;
   const { m, W, H, pad, ring } = baseMask(a, opts);

@@ -3694,12 +3694,15 @@ function openKeychainTool() {
         ${rng('specks', 'Clean up specks', 0, 400, 5, 30)}
         ${rng('simplify', 'Simplify outlines', 0, 4, 0.25, 1)}
         ${chk('smoothEdges', 'Tidy jagged edges')} ${chk('smooth', 'Round off corners')}
+        <div class="dlg-row">${num('minLine', 'Thinnest line (mm)', 0.8, 'min="0" step="0.1" title="Outlines thinner than this grow so the slicer can print them (0 = off). About two nozzle widths works well."')}</div>
         <h4>Keychain</h4>
         <div class="dlg-row">${num('width', 'Picture width (mm)', 40, 'min="5" max="250"')}${num('layerH', 'Colour height (mm)', 0.6, 'min="0.1"')}</div>
         <label class="dlg-f"><span>Base</span><select name="base"><option value="outline">Follows the outline</option><option value="circle">Circle</option><option value="rounded">Rounded rectangle</option><option value="none">No base</option></select></label>
         <div class="dlg-row">${num('border', 'Border (mm)', 2, 'min="0"')}${num('baseT', 'Base thickness (mm)', 2.4, 'min="0.4"')}</div>
         <div class="dlg-row"><label class="dlg-f"><span>Keyring hole</span><select name="ring"><option value="top">Top</option><option value="left">Left</option><option value="right">Right</option><option value="none">None</option></select></label>${num('holeD', 'Hole size (mm)', 4, 'min="1.5"')}</div>
         <label class="dlg-f"><span>Base colour</span><input type="color" name="baseColor" value="#f4f4f4"></label>
+        ${chk('faceDown', 'Print face down (picture on the bed)', false)}
+        <p class="muted small kc-facenote" hidden>The colours print flat against the bed, flush with the base, for a smooth face. The model is mirrored so it reads right once you flip it over.</p>
       </div>
     </div>
     <div class="dlg-actions"><button type="button" class="btn" data-kc="close">Cancel</button><button type="submit" class="btn accent" disabled>Make keychain</button></div>
@@ -3717,6 +3720,7 @@ function openKeychainTool() {
       width: Math.max(5, n('width') || 40), layerH: Math.max(0.1, n('layerH') || 0.6), base: f.base.value,
       border: Math.max(0, n('border') || 0), baseT: Math.max(0.4, n('baseT') || 2.4), ring: f.ring.value,
       holeD: Math.max(1.5, n('holeD') || 4), baseColor: f.baseColor.value, skip,
+      minLine: Math.max(0, n('minLine') || 0), faceDown: f.faceDown.checked,
     };
   };
   const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
@@ -3724,11 +3728,13 @@ function openKeychainTool() {
     if (!pixels) return;
     const o = opts();
     // the slow part (colours, specks) only reruns when those settings change
-    const key = JSON.stringify([o.colors, o.removeBg, o.tolerance, o.specks, o.smoothEdges, o.width]);
+    const key = JSON.stringify([o.colors, o.removeBg, o.tolerance, o.specks, o.smoothEdges, o.width, o.minLine]);
     if (key !== akey) { analysis = KC.analyze(pixels, o); akey = key; skip = new Set([...skip].filter(i => i < analysis.palette.length)); }
     const a = analysis;
     $$('[data-out]', form).forEach(b => { b.textContent = form.elements[b.dataset.out].value; });
     form.elements.tolerance.closest('label').style.opacity = o.removeBg ? 1 : .45;
+    $('.kc-facenote', form).hidden = !o.faceDown;
+    form.elements.faceDown.closest('label').style.opacity = o.base === 'none' ? .45 : 1;
     $('.kc-pal', form).innerHTML = a.palette.map((c, i) => `<button type="button" class="kc-sw ${skip.has(i) ? 'off' : ''}" data-i="${i}" style="background:${hex(c)}" title="${skip.has(i) ? 'Flat (not raised): click to raise it' : 'Raised: click to leave it flat'}"></button>`).join('');
     $$('.kc-sw', form).forEach(b => { b.onclick = () => { const i = +b.dataset.i; skip.has(i) ? skip.delete(i) : skip.add(i); redraw(); }; });
     if (a.empty) { make.disabled = true; $('.kc-info', form).textContent = 'Nothing left after removing the background. Lower “Background match” or untick “Remove the background”.'; cv.hidden = true; return; }

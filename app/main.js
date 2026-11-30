@@ -14,6 +14,7 @@ import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh
 import { MeshBVH } from 'three-mesh-bvh';
 import * as G from './geo.js?v=__BUILD__'; // build stamp: browsers fetch new files after every update, even behind Cloudflare
 import * as KC from './keychain.js?v=__BUILD__';
+import * as LID from './lid.js?v=__BUILD__';
 
 /* =====================================================================
    Helpers
@@ -829,7 +830,7 @@ function getRawGroup(children, mode = 'union') {
   }
   for (const c of parts) {
     const g = getGeometry(c);
-    const b = new Brush(g);
+    const b = new Brush(csgCopy(g));
     b.position.fromArray(c.pos);
     b.rotation.set(c.rot[0] * D2R, c.rot[1] * D2R, c.rot[2] * D2R);
     b.updateMatrixWorld();
@@ -849,13 +850,17 @@ function getRawGroup(children, mode = 'union') {
   return e;
 }
 function makeRawEntry(geo) { geo.computeBoundingBox(); return { geo, box: geo.boundingBox.clone() }; }
+/** A fresh copy of a cached shape for the CSG engine. The scene's copy may carry a BVH that the hole-overlap
+ *  check built (it reorders the triangles); CSG would reuse it and wrongly decide a hole is outside the part,
+ *  so the hole was silently ignored (a heart minus a heart-shaped hole came out solid). */
+const csgCopy = g => { const c = g.clone(); delete c.boundsTree; return c; };
 /** A colour group keeps its parts side by side instead of merging them: no CSG for the solids (fast, and fine
  *  for parts made to fit together, like a keychain's colours), and each part keeps its colour as vertex colours.
  *  Holes in the group are still cut, from each part on its own. */
 function colorGroupGeo(parts) {
   let hole = null;
   const brushOf = c => {
-    const b = new Brush(getGeometry(c));
+    const b = new Brush(csgCopy(getGeometry(c)));
     b.position.fromArray(c.pos); b.rotation.set(c.rot[0] * D2R, c.rot[1] * D2R, c.rot[2] * D2R); b.updateMatrixWorld();
     return b;
   };
@@ -3033,9 +3038,49 @@ function lidShapeOf(o) {
   }
   return { round, radii, wall, cavRadii };
 }
+/** Is this a plain box or cylinder, square to the bed? Those get an exact lid built from shapes;
+ *  anything else (hearts, stars, letters, rotated boxes...) gets a lid traced from its outline. */
+function lidIsExact(o) {
+  const flat = x => !x.rot || x.rot.every(v => Math.abs(v) < 1e-6);
+  const firstSolid = s => (s.type !== 'group' ? s : (s.children || []).find(c => !c.hole) && firstSolid((s.children || []).find(c => !c.hole)));
+  const src = firstSolid(o);
+  if (!src || !['box', 'rbox', 'cylinder', 'tube'].includes(src.type) || !flat(o)) return false;
+  if (o.type === 'group' && !(o.children || []).every(flat)) return false;
+  if (o.type !== 'group' && G.hasMods?.(o.params)) return false;
+  return true;
+}
+function makeOutlineLid(o) {
+  const m = meshes.get(o.id); if (!m) return;
+  m.updateMatrixWorld(true);
+  const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry;
+  const pos = g.attributes.position.array.slice();
+  const v = new V3();
+  for (let i = 0; i < pos.length; i += 3) { v.set(pos[i], pos[i + 1], pos[i + 2]).applyMatrix4(m.matrixWorld); pos[i] = v.x; pos[i + 1] = v.y; pos[i + 2] = v.z; }
+  const A = LID.analyzeBox(pos), W = (A.w - 4) * A.res, D = (A.h - 4) * A.res;
+  const hasCav = A.cavArea > A.footArea * 0.05;
+  openDialog({
+    title: 'Make lid',
+    body: `<p class="muted small">A lid that follows this part’s outline (${fmt(W)} × ${fmt(D)} mm). ${hasCav ? 'The lip is shaped to drop into its opening.' : 'There’s no closed opening at the top (it’s solid, or open on a side), so the lip sits the box-wall width in from the edge.'} It’s placed beside the part, lip up and mirrored, so it fits once you turn it over.</p>
+      <div class="dlg-row">${fld('Box wall (mm)', 'wall', 2, 'min="0.4"' + (hasCav ? ' title="Only used when the part has no opening"' : ''))}${fld('Fit clearance (mm)', 'cl', 0.2, 'min="0"')}</div>
+      <div class="dlg-row">${fld('Lid thickness (mm)', 't', 2, 'min="0.4"')}${fld('Lip depth (mm, 0 = flat)', 'lip', 4, 'min="0"')}</div>
+      <div class="dlg-row">${fld('Lip wall (mm)', 'lw', 1.6, 'min="0.4"')}</div>`,
+    onOk: f => {
+      const r = LID.buildLid(A, { wall: +f.wall || 2, cl: Math.max(0, +f.cl || 0), t: Math.max(0.4, +f.t || 2), lip: Math.max(0, +f.lip || 0), lw: Math.max(0.4, +f.lw || 1.6) });
+      if (r.error) { toast(r.error, 'warn'); return false; }
+      const b = objBox(o);
+      const lid = addImported(r.geometry, o.name + ' lid', { batch: true, name: o.name + ' lid', color: o.color, pos: [rnd(b.max.x + 10 + W / 2), rnd((b.min.y + b.max.y) / 2), 0] });
+      if (!lid) return false;
+      selection.clear(); selection.add(lid.id);
+      apply();
+      toast('Lid added beside the part');
+    },
+  });
+}
 function makeLid() {
   const sel = unlockedSel();
   if (sel.length !== 1) return toast('Select the box to make a lid for', 'warn');
+  if (sel[0].hole) return toast('Select a solid part, not a hole', 'warn');
+  if (!lidIsExact(sel[0])) return makeOutlineLid(sel[0]);
   const o = sel[0], b = objBox(o), W = b.max.x - b.min.x, D = b.max.y - b.min.y;
   const shp = lidShapeOf(o);
   const cornerTxt = shp.round ? 'round' : shp.radii.some(r => r > 0) ? `${fmt(Math.max(...shp.radii))} mm rounded corners` : 'square corners';

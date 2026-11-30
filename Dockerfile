@@ -21,7 +21,7 @@ FROM nginx:1.27-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY app/ /usr/share/nginx/html/
 # stamp this build into file addresses (main.js?v=…) so browsers and Cloudflare always load the new version
-RUN BUILD=$(date +%s) && sed -i "s/__BUILD__/$BUILD/g" /usr/share/nginx/html/index.html /usr/share/nginx/html/main.js
+RUN BUILD=$(date +%s) && sed -i "s/__BUILD__/$BUILD/g" /usr/share/nginx/html/index.html /usr/share/nginx/html/*.js
 COPY --from=deps /build/node_modules/three/build            /usr/share/nginx/html/vendor/three/build
 COPY --from=deps /build/node_modules/three/examples/jsm     /usr/share/nginx/html/vendor/three/examples/jsm
 COPY --from=deps /build/node_modules/three/examples/fonts   /usr/share/nginx/html/vendor/three/examples/fonts

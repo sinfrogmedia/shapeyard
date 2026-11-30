@@ -760,3 +760,5 @@ export function previewOutline(a, opts) {
     magnet: mp && opts.base !== 'none' ? { x: cx + mp.x / a.mmPerPx, y: cy - mp.y / a.mmPerPx, r: mp.r / a.mmPerPx } : null,
   };
 }
+// outline helpers shared with lid.js (Make lid)
+export { edt, simplify, smoothLoop, densify, midsClosed, inside };

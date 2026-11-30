@@ -830,7 +830,9 @@ function getRawGroup(children, mode = 'union') {
   }
   for (const c of parts) {
     const g = getGeometry(c);
-    const b = new Brush(csgCopy(g));
+    // holes, and every solid after the first in a union, grow by a hair so faces that touch exactly
+    // (a lid sitting on a rim, stacked boxes, a hole flush with a face) overlap instead
+    const b = new Brush(c.hole || (mode === 'union' && solid) ? csgGrown(g) : csgCopy(g));
     b.position.fromArray(c.pos);
     b.rotation.set(c.rot[0] * D2R, c.rot[1] * D2R, c.rot[2] * D2R);
     b.updateMatrixWorld();
@@ -854,13 +856,23 @@ function makeRawEntry(geo) { geo.computeBoundingBox(); return { geo, box: geo.bo
  *  check built (it reorders the triangles); CSG would reuse it and wrongly decide a hole is outside the part,
  *  so the hole was silently ignored (a heart minus a heart-shaped hole came out solid). */
 const csgCopy = g => { const c = g.clone(); delete c.boundsTree; return c; };
+/** The same, a hair bigger (1/10000 around its middle: 0.001 mm on a 20 mm part). Faces that touch exactly,
+ *  like a lid's plate resting on a box rim, leave the CSG engine unsure which side is inside, and it drops
+ *  faces (the lid vanished when grouped onto its box). A tiny overlap gives it a clear answer. */
+function csgGrown(g, e = 1e-4) {
+  const c = csgCopy(g);
+  if (!c.boundingBox) c.computeBoundingBox();
+  const m = c.boundingBox.getCenter(new V3());
+  c.translate(-m.x, -m.y, -m.z); c.scale(1 + e, 1 + e, 1 + e); c.translate(m.x, m.y, m.z);
+  return c;
+}
 /** A colour group keeps its parts side by side instead of merging them: no CSG for the solids (fast, and fine
  *  for parts made to fit together, like a keychain's colours), and each part keeps its colour as vertex colours.
  *  Holes in the group are still cut, from each part on its own. */
 function colorGroupGeo(parts) {
   let hole = null;
   const brushOf = c => {
-    const b = new Brush(csgCopy(getGeometry(c)));
+    const b = new Brush(c.hole ? csgGrown(getGeometry(c)) : csgCopy(getGeometry(c)));
     b.position.fromArray(c.pos); b.rotation.set(c.rot[0] * D2R, c.rot[1] * D2R, c.rot[2] * D2R); b.updateMatrixWorld();
     return b;
   };
@@ -3049,26 +3061,31 @@ function lidIsExact(o) {
   if (o.type !== 'group' && G.hasMods?.(o.params)) return false;
   return true;
 }
-function makeOutlineLid(o) {
-  const m = meshes.get(o.id); if (!m) return;
+/** A part's triangles in world space (flat position array), for Make lid to read its outline and opening. */
+function worldTriangles(o) {
+  const m = meshes.get(o.id); if (!m) return null;
   m.updateMatrixWorld(true);
   const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry;
-  const pos = g.attributes.position.array.slice();
-  const v = new V3();
+  const pos = g.attributes.position.array.slice(), v = new V3();
   for (let i = 0; i < pos.length; i += 3) { v.set(pos[i], pos[i + 1], pos[i + 2]).applyMatrix4(m.matrixWorld); pos[i] = v.x; pos[i + 1] = v.y; pos[i + 2] = v.z; }
+  return pos;
+}
+function makeOutlineLid(o) {
+  const pos = worldTriangles(o); if (!pos) return;
   const A = LID.analyzeBox(pos), W = (A.w - 4) * A.res, D = (A.h - 4) * A.res;
   const hasCav = A.cavArea > A.footArea * 0.05;
   openDialog({
     title: 'Make lid',
     body: `<p class="muted small">A lid that follows this part’s outline (${fmt(W)} × ${fmt(D)} mm). ${hasCav ? 'The lip is shaped to drop into its opening.' : 'There’s no closed opening at the top (it’s solid, or open on a side), so the lip sits the box-wall width in from the edge.'} It’s placed beside the part, lip up and mirrored, so it fits once you turn it over.</p>
       <div class="dlg-row">${fld('Box wall (mm)', 'wall', 2, 'min="0.4"' + (hasCav ? ' title="Only used when the part has no opening"' : ''))}${fld('Fit clearance (mm)', 'cl', 0.2, 'min="0"')}</div>
-      <div class="dlg-row">${fld('Lid thickness (mm)', 't', 2, 'min="0.4"')}${fld('Lip depth (mm, 0 = flat)', 'lip', 4, 'min="0"')}</div>
+      <div class="dlg-row">${fld('Lid thickness (mm)', 't', 2, 'min="0.4"')}${fld('Lip depth (mm, 0 = flat)', 'lip', hasCav ? LID.lipFor(A.cavDepth) : 4, 'min="0"' + (hasCav ? ` title="The opening is ${fmt(A.cavDepth)} mm deep"` : ''))}</div>
       <div class="dlg-row">${fld('Lip wall (mm)', 'lw', 1.6, 'min="0.4"')}</div>`,
     onOk: f => {
       const r = LID.buildLid(A, { wall: +f.wall || 2, cl: Math.max(0, +f.cl || 0), t: Math.max(0.4, +f.t || 2), lip: Math.max(0, +f.lip || 0), lw: Math.max(0.4, +f.lw || 1.6) });
       if (r.error) { toast(r.error, 'warn'); return false; }
+      const geometry = r.geometry;
       const b = objBox(o);
-      const lid = addImported(r.geometry, o.name + ' lid', { batch: true, name: o.name + ' lid', color: o.color, pos: [rnd(b.max.x + 10 + W / 2), rnd((b.min.y + b.max.y) / 2), 0] });
+      const lid = addImported(geometry, o.name + ' lid', { batch: true, name: o.name + ' lid', color: o.color, pos: [rnd(b.max.x + 10 + W / 2), rnd((b.min.y + b.max.y) / 2), 0] });
       if (!lid) return false;
       selection.clear(); selection.add(lid.id);
       apply();
@@ -3083,14 +3100,17 @@ function makeLid() {
   if (!lidIsExact(sel[0])) return makeOutlineLid(sel[0]);
   const o = sel[0], b = objBox(o), W = b.max.x - b.min.x, D = b.max.y - b.min.y;
   const shp = lidShapeOf(o);
+  // how deep the opening is, so the lip never pokes through the floor
+  const depthA = LID.analyzeBox(worldTriangles(o) || new Float32Array(9)), hasCav = depthA.cavArea > depthA.footArea * 0.05;
   const cornerTxt = shp.round ? 'round' : shp.radii.some(r => r > 0) ? `${fmt(Math.max(...shp.radii))} mm rounded corners` : 'square corners';
   openDialog({
     title: 'Make lid',
     body: `<p class="muted small">Lid for a ${fmt(W)} × ${fmt(D)} mm box with ${cornerTxt}${shp.wall ? ` and ${fmt(shp.wall)} mm walls` : ''}. It's placed beside the box, ready to print lip-up; the lip follows the box's corners so it drops straight in.</p>
       <div class="dlg-row">${fld('Box wall (mm)', 'wall', shp.wall ?? 2, 'min="0.4"')}${fld('Fit clearance (mm)', 'cl', 0.2, 'min="0"')}</div>
-      <div class="dlg-row">${fld('Lid thickness (mm)', 't', 2, 'min="0.4"')}${fld('Lip depth (mm, 0 = flat)', 'lip', 4, 'min="0"')}</div>
+      <div class="dlg-row">${fld('Lid thickness (mm)', 't', 2, 'min="0.4"')}${fld('Lip depth (mm, 0 = flat)', 'lip', hasCav ? LID.lipFor(depthA.cavDepth) : 4, 'min="0"')}</div>
       <div class="dlg-row">${fld('Lip wall (mm)', 'lw', Math.min(1.6, shp.wall ?? 1.6), 'min="0.4"')}</div>`,
     onOk: v => {
+      if (hasCav && v.lip > depthA.cavDepth - 0.2) { toast(`The lip is deeper than the box’s opening (${fmt(depthA.cavDepth)} mm deep), so the lid couldn’t close. Use a lip of ${LID.lipFor(depthA.cavDepth)} mm or less.`, 'warn'); return false; }
       const cx = rnd(b.max.x + 10 + W / 2), cy = rnd((b.min.y + b.max.y) / 2);
       // a plan-view shape at size w × d, corners inset by `inset` (exact offset of a rounded rectangle)
       const shape = (w, d, h, z, radii, hole = false) => {

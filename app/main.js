@@ -15,6 +15,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import * as G from './geo.js?v=__BUILD__'; // build stamp: browsers fetch new files after every update, even behind Cloudflare
 import * as KC from './keychain.js?v=__BUILD__';
 import * as LID from './lid.js?v=__BUILD__';
+import { repairMesh } from './repair.js?v=__BUILD__';
 
 /* =====================================================================
    Helpers
@@ -845,7 +846,8 @@ function getRawGroup(children, mode = 'union') {
   }
   if (mode === 'hull' && hullPts.length >= 4) { solid = new Brush(prep(new ConvexGeometry(hullPts))); solid.updateMatrixWorld(); }
   const res = solid && hole ? evaluator.evaluate(solid, hole, SUBTRACTION) : (solid || hole);
-  const geo = prep(res.geometry.clone().applyMatrix4(res.matrixWorld));
+  // CSG output looks right but has unmatched edges and slivers that slicers flag as errors: repair it
+  const geo = prep(res === solid && !hole && parts.filter(c => !c.hole).length < 2 ? res.geometry.clone().applyMatrix4(res.matrixWorld) : repairMesh(res.geometry.clone().applyMatrix4(res.matrixWorld)));
   e = makeRawEntry(geo);
   rawGroupCache.set(key, e);
   evictCaches();
@@ -882,7 +884,7 @@ function colorGroupGeo(parts) {
     if (c.hole) continue;
     const src = getGeometry(c);
     let g;
-    if (hole) { const r = evaluator.evaluate(brushOf(c), hole, SUBTRACTION); g = prep(r.geometry.clone().applyMatrix4(r.matrixWorld)); }
+    if (hole) { const r = evaluator.evaluate(brushOf(c), hole, SUBTRACTION); g = prep(repairMesh(r.geometry.clone().applyMatrix4(r.matrixWorld))); }
     else { const b = brushOf(c); g = src.clone().applyMatrix4(b.matrixWorld); }
     if (!g.attributes.position.count) continue;
     if (!g.attributes.color) {

@@ -20,13 +20,16 @@ const COPY = [
   ['ny', 'Copies along Y', '1', 'num'], ['dy', 'Y spacing', '20', 'num', f => +f.ny > 1 || String(f.ny).trim() !== '1'],
   ['pn', 'Copies round the centre', '1', 'num'],
 ];
-const OPSEL = ['op', 'Does', 'join', 'sel:join=Add|cut=Cut away|intersect=Keep overlap'];
+const EDGESEL = 'sel:picked=Edges I click|vertical=All upright edges|top=All top edges|bottom=All bottom edges|topbottom=Top and bottom|all=Every edge';
+const PICK_TYPES = new Set(['face', 'edges', 'faces']);
+const OPSEL =['op', 'Does', 'join', 'sel:join=Add|cut=Cut away|intersect=Keep overlap'];
 export const KINDS = {
   extrude: {
     label: 'Extrude', hint: 'Draw an outline on a plane and pull it out',
     fields: [
       OPSEL,
-      ['plane', 'Sketch on', 'top', 'sel:top=Top (pulls up)|front=Front (pulls toward you)|right=Right side (pulls right)'],
+      ['plane', 'Sketch on', 'top', 'sel:top=Top (pulls up)|front=Front (pulls toward you)|right=Right side (pulls right)|face=A face I click (pulls out of it, cuts into it)'],
+      ['face', 'Face', null, 'face', f => f.plane === 'face'],
       ['profile', 'Outline', 'rect', 'sel:rect=Rectangle|circle=Circle|polygon=Polygon|slot=Slot|points=Points (any shape)'],
       ['w', 'Width', '40', 'num', f => isRect(f) || f.profile === 'slot'], ['d', 'Depth', '30', 'num', isRect],
       ['r', 'Corner radius', '0', 'num', isRect],
@@ -46,15 +49,16 @@ export const KINDS = {
       ['angle', 'Angle°', '360', 'num'], ['x', 'Axis X', '0', 'num'], ['y', 'Axis Y', '0', 'num']],
   },
   hole: {
-    label: 'Hole', hint: 'Drill straight down (or up), optional counterbore',
+    label: 'Hole', hint: 'Drill into the top, the bottom or a face you click, with an optional counterbore',
     fields: [['dia', 'Diameter', '3.2', 'num'], ['depth', 'Depth (0 = all the way through)', '0', 'num'],
-      ['from', 'From', 'top', 'sel:top=Top|bottom=Bottom'], ['x', 'X', '0', 'num'], ['y', 'Y', '0', 'num'],
+      ['from', 'From', 'top', 'sel:top=Top|bottom=Bottom|face=A face I click'], ['face', 'Face', null, 'face', f => f.from === 'face'],
+      ['x', 'X (from the face middle)', '0', 'num'], ['y', 'Y (from the face middle)', '0', 'num'],
       ['cbDia', 'Counterbore diameter (0 = none)', '0', 'num'], ['cbDepth', 'Counterbore depth', '3', 'num', f => String(f.cbDia).trim() !== '0'],
       ...COPY],
   },
-  fillet: { label: 'Round edges', hint: 'Round off edges', fields: [['r', 'Radius', '2', 'num'], ['edges', 'Which edges', 'vertical', 'sel:vertical=Upright edges|top=Top edges|bottom=Bottom edges|topbottom=Top and bottom|all=All edges']] },
-  chamfer: { label: 'Chamfer', hint: 'Cut a 45° bevel on edges', fields: [['r', 'Size', '1', 'num'], ['edges', 'Which edges', 'top', 'sel:vertical=Upright edges|top=Top edges|bottom=Bottom edges|topbottom=Top and bottom|all=All edges']] },
-  shell: { label: 'Shell', hint: 'Hollow it out, leaving walls, open on one face', fields: [['t', 'Wall thickness', '2', 'num'], ['open', 'Open face', 'top', 'sel:top=Top|bottom=Bottom']] },
+  fillet: { label: 'Round edges', hint: 'Round off edges', fields: [['r', 'Radius', '2', 'num'], ['edges', 'Which edges', 'picked', EDGESEL], ['picks', 'Edges', null, 'edges', f => f.edges === 'picked']] },
+  chamfer: { label: 'Chamfer', hint: 'Cut a 45° bevel on edges', fields: [['r', 'Size', '1', 'num'], ['edges', 'Which edges', 'picked', EDGESEL], ['picks', 'Edges', null, 'edges', f => f.edges === 'picked']] },
+  shell: { label: 'Shell', hint: 'Hollow it out, leaving walls, open on one face', fields: [['t', 'Wall thickness', '2', 'num'], ['open', 'Open face', 'top', 'sel:top=Top|bottom=Bottom|picked=Faces I click'], ['faces', 'Open faces', null, 'faces', f => f.open === 'picked']] },
   mirror: { label: 'Mirror', hint: 'Add a mirrored copy of everything so far', fields: [['plane', 'Across', 'right', 'sel:right=Left ↔ right (X = 0)|front=Front ↔ back (Y = 0)|top=Up ↔ down (Z = 0)']] },
 };
 
@@ -116,7 +120,8 @@ function evaluate(doc) {
             if (xy.length !== 2) throw new Error(`point ${i + 1} needs two numbers`);
             try { return xy.map(v => PM.evalExpr(v, values)); } catch (e) { throw new Error(`point ${i + 1}: ${e.message}`); }
           });
-        } else n[k] = raw;
+        } else if (PICK_TYPES.has(type)) n[k] = show && !show(ft.f) ? null : raw;
+        else n[k] = raw;
       }
       out.push(n);
     } catch (e) { errs[ft.id] = e.message; out.push({ ...n, on: false }); }
@@ -129,7 +134,9 @@ let H = null;          // hooks from main.js
 let doc = TEMPLATES.box.make();
 let sel = null;        // selected feature id
 let worker = null, reqId = 0, latest = 0, pending = new Map();
-let lastResult = null, evalCache = null;
+let lastResult = null, evalCache = null, curMesh = null;
+let pick = null;       // clicking on the model: { ft: feature id, key: field, type: 'face'|'faces'|'edges' }
+let hlObj = null, markObj = null;
 const undoStack = [], redoStack = [];
 let root, view, renderer, scene, camera, orbit, meshObj, edgeObj, needs = true, started = false, firstFit = true;
 
@@ -151,11 +158,15 @@ function rebuild(now = false) {
     renderLists();
     setStatus('Building…');
     const id = latest = reqId + 1;
-    const r = await call('build', { features: evalCache.features });
+    // while clicking on the model for a step, show the part as it was just before that step
+    const upto = pick ? evalCache.features.findIndex(f => f.id === pick.ft) : -1;
+    const r = await call('build', { features: upto >= 0 ? evalCache.features.slice(0, upto) : evalCache.features });
     if (id !== latest) return; // a newer build is on its way
     if (r.fatal) { setStatus(r.fatal, true); return; }
-    lastResult = r;
+    curMesh = r.mesh;
     showMesh(r.mesh);
+    if (pick) { pickStatus(); return; }
+    lastResult = r;
     renderLists();
     const n = Object.keys(r.errors).length + Object.keys(evalCache.featErrors).length;
     if (!r.mesh) setStatus(doc.features.length ? 'Nothing built yet: the first step must add a shape' : 'Empty: add an Extrude or Revolve step to start', !!doc.features.length);
@@ -177,12 +188,12 @@ function changed({ lists = true, now = false } = {}) {
 }
 export function undo() { if (undoStack.length < 2) return; redoStack.push(undoStack.pop()); doc = JSON.parse(undoStack[undoStack.length - 1]); afterJump(); }
 export function redo() { if (!redoStack.length) return; const s = redoStack.pop(); undoStack.push(s); doc = JSON.parse(s); afterJump(); }
-function afterJump() { if (!doc.features.some(f => f.id === sel)) sel = doc.features.at(-1)?.id || null; H?.onChange?.(); renderAll(); rebuild(true); }
+function afterJump() { endPick(false); if (!doc.features.some(f => f.id === sel)) sel = doc.features.at(-1)?.id || null; H?.onChange?.(); renderAll(); rebuild(true); }
 
 function setStatus(t, bad = false) { const s = $('#cadStatus'); if (s) { s.textContent = t; s.classList.toggle('bad', bad); } }
 
 /* --- panels --- */
-function renderAll() { renderLists(); renderEditor(); }
+function renderAll() { if (pick && pick.ft !== sel) endPick(false); renderLists(); renderEditor(); }
 function renderLists() {
   if (!root) return;
   const ev = evalCache || { values: {}, paramErrors: {}, featErrors: {} };
@@ -200,7 +211,8 @@ function renderLists() {
       ${errs[ft.id] ? '<b class="warn">!</b>' : ''}</div>`).join('') || '<p class="muted small">No steps yet.</p>';
   bindLists();
   // keep the editor's problem line current without rebuilding its inputs
-  const pe = $('#cadFeatErr'); if (pe) { const m = errs[sel]; pe.hidden = !m; pe.textContent = m || ''; }
+  const pe = $('#cadFeatErr'); if (pe) { const m = pick ? '' : errs[sel]; // while clicking, the old problem may not apply any more
+pe.hidden = !m; pe.textContent = m || ''; }
 }
 
 function bindLists() {
@@ -236,6 +248,15 @@ function renderEditor() {
       return `<label class="cf"><span>${label}</span><select data-fk="${k}">${opts}</select></label>`;
     }
     if (type === 'pts') return `<label class="cf wide"><span>${label}</span><textarea data-fk="${k}" rows="3" spellcheck="false">${esc(v)}</textarea></label>`;
+    if (PICK_TYPES.has(type)) {
+      const n = type === 'face' ? (v?.p ? 1 : 0) : (v?.length || 0);
+      const what = type === 'edges' ? 'edge' : 'face';
+      const active = pick && pick.ft === ft.id && pick.key === k;
+      return `<div class="cf wide cpick ${n ? 'set' : ''}"><span>${label}</span><div class="cpickrow">
+        <b>${n ? (type === 'face' ? '1 face clicked' : `${n} ${what}${n > 1 ? 's' : ''} clicked`) : `No ${what} clicked yet`}</b>
+        <button type="button" class="btn small ${active ? '' : 'accent'}" data-pick="${k}" data-ptype="${type}">${active ? 'Done' : type === 'face' ? (n ? 'Click another face' : 'Click a face') : `Click ${what}s`}</button>
+        ${n && type !== 'face' ? `<button type="button" class="btn small" data-pclear="${k}">Clear</button>` : ''}</div></div>`;
+    }
     return `<label class="cf"><span>${label}</span><input data-fk="${k}" value="${esc(v)}" spellcheck="false"></label>`;
   }).join('');
   box.innerHTML = `<div class="cehead"><input class="cename" data-fname value="${esc(ft.name)}" spellcheck="false" title="Step name">
@@ -249,12 +270,21 @@ function renderEditor() {
   $$('[data-fk]', box).forEach(x => {
     const k = x.dataset.fk;
     if (x.type === 'checkbox') x.addEventListener('change', () => { ft.f[k] = x.checked; changed(); });
-    else if (x.tagName === 'SELECT') x.addEventListener('change', () => { ft.f[k] = x.value; changed(); renderEditor(); }); // some choices show other boxes
+    else if (x.tagName === 'SELECT') x.addEventListener('change', () => { // some choices show other boxes
+      ft.f[k] = x.value; changed(); renderEditor();
+      // a choice that needs clicks on the model: start clicking straight away
+      const need = KINDS[ft.kind].fields.find(([pk, , , type, show]) => PICK_TYPES.has(type) && (!show || show(ft.f)) && !(type === 'face' ? ft.f[pk]?.p : ft.f[pk]?.length));
+      if (need) startPick(ft.id, need[0], need[3]);
+    });
     else {
       x.addEventListener('input', () => { ft.f[k] = x.value; rebuild(); });
       x.addEventListener('change', () => { ft.f[k] = x.value; changed(); if (k === 'nx' || k === 'ny' || k === 'cbDia') renderEditor(); });
     }
   });
+  $$('[data-pick]', box).forEach(b => b.addEventListener('click', () => {
+    if (pick && pick.ft === ft.id && pick.key === b.dataset.pick) endPick(); else startPick(ft.id, b.dataset.pick, b.dataset.ptype);
+  }));
+  $$('[data-pclear]', box).forEach(b => b.addEventListener('click', () => { ft.f[b.dataset.pclear] = []; changed(); renderEditor(); }));
   const move = d => { const j = i + d; if (j < 0 || j >= doc.features.length) return; [doc.features[i], doc.features[j]] = [doc.features[j], doc.features[i]]; changed(); renderEditor(); };
   $('[data-fup]', box).onclick = () => move(-1);
   $('[data-fdown]', box).onclick = () => move(1);
@@ -283,6 +313,12 @@ function initView() {
   orbit.enableDamping = true; orbit.dampingFactor = 0.12;
   orbit.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
   orbit.addEventListener('change', () => { needs = true; });
+  // clicking faces / edges: a click is a press and release without dragging (dragging still turns the view)
+  let down = null;
+  canvas.addEventListener('pointermove', onPickMove);
+  canvas.addEventListener('pointerdown', e => { down = e.button === 0 ? [e.clientX, e.clientY] : null; });
+  canvas.addEventListener('pointerup', e => { if (pick && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) onPickClick(e); down = null; });
+  window.addEventListener('keydown', e => { if (pick && e.key === 'Escape' && isOpen()) { e.preventDefault(); endPick(); } });
   new ResizeObserver(() => { needs = true; }).observe(view);
   const loop = () => {
     requestAnimationFrame(loop);
@@ -300,6 +336,7 @@ function initView() {
 }
 
 function showMesh(m) {
+  clearObj(hlObj); hlObj = null;
   if (meshObj) { scene.remove(meshObj); meshObj.geometry.dispose(); meshObj = null; }
   if (edgeObj) { scene.remove(edgeObj); edgeObj.geometry.dispose(); edgeObj = null; }
   needs = true;
@@ -315,6 +352,158 @@ function showMesh(m) {
   edgeObj = new THREE.LineSegments(e, new THREE.LineBasicMaterial({ color: 0x1a1f27 }));
   scene.add(edgeObj);
   if (firstFit) { firstFit = false; fit(); }
+  showPicked();
+}
+
+/* --- clicking faces and edges --- */
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+const HL = 0xf4645a, MARK = 0xffc94a;
+const groupOf = (g, i) => { for (let k = 0; k < g.length; k += 2) if (i >= g[k] && i < g[k] + g[k + 1]) return k / 2; return -1; };
+const r4 = a => a.map(v => Math.round(v * 1e4) / 1e4);
+function triNormal(m, t) { // t = position in the index list of a triangle's first corner
+  const P = i => new THREE.Vector3().fromArray(m.pos, m.idx[i] * 3);
+  const a = P(t), b = P(t + 1), c = P(t + 2);
+  return b.sub(a).cross(c.sub(a)).normalize();
+}
+function faceIsFlat(m, gi) {
+  const s = m.fg[gi * 2], n = m.fg[gi * 2 + 1], ref = triNormal(m, s);
+  for (let t = s + 3; t < s + n; t += Math.max(3, Math.floor(n / 60) * 3)) if (triNormal(m, t).dot(ref) < 0.999) return false;
+  return true;
+}
+function edgeMid(m, gi) {
+  const s = m.eg[gi * 2], n = m.eg[gi * 2 + 1], k = s + Math.floor(n / 4) * 2; // middle segment of the edge
+  return [0, 1, 2].map(j => (m.lines[k * 3 + j] + m.lines[(k + 1) * 3 + j]) / 2);
+}
+/** The face group nearest to a stored face pick (same direction), or the edge group nearest to a point. */
+function nearestFace(m, pk) {
+  const p = new THREE.Vector3(...pk.p), n = new THREE.Vector3(...(pk.n || [0, 0, 1])), tri = new THREE.Triangle(), q = new THREE.Vector3();
+  let best = -1, bd = Infinity;
+  for (let gi = 0; gi < m.fg.length / 2; gi++) {
+    const s = m.fg[gi * 2], c = m.fg[gi * 2 + 1];
+    if (triNormal(m, s).dot(n) < 0.985) continue;
+    for (let t = s; t < s + c; t += 3) {
+      tri.set(...[0, 1, 2].map(j => new THREE.Vector3().fromArray(m.pos, m.idx[t + j] * 3)));
+      const d = tri.closestPointToPoint(p, q).distanceTo(p); if (d < bd) { bd = d; best = gi; }
+    }
+  }
+  return best;
+}
+function nearestEdge(m, pt) {
+  const p = new THREE.Vector3(...pt), seg = new THREE.Line3(), q = new THREE.Vector3();
+  let best = -1, bd = Infinity;
+  for (let gi = 0; gi < m.eg.length / 2; gi++) {
+    const s = m.eg[gi * 2], c = m.eg[gi * 2 + 1];
+    for (let k = s; k < s + c; k += 2) {
+      seg.start.fromArray(m.lines, k * 3); seg.end.fromArray(m.lines, (k + 1) * 3);
+      const d = seg.closestPointToPoint(p, true, q).distanceTo(p); if (d < bd) { bd = d; best = gi; }
+    }
+  }
+  return best;
+}
+function groupObject(m, list, color, opacity) { // list: [{kind:'face'|'edge', gi}]
+  const grp = new THREE.Group();
+  for (const it of list) {
+    if (it.gi < 0) continue;
+    if (it.kind === 'face') {
+      const s = m.fg[it.gi * 2], c = m.fg[it.gi * 2 + 1], tri = new Float32Array(c * 3);
+      for (let i = 0; i < c; i++) tri.set(m.pos.subarray(m.idx[s + i] * 3, m.idx[s + i] * 3 + 3), i * 3);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(tri, 3));
+      grp.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+    } else {
+      const s = m.eg[it.gi * 2], c = m.eg[it.gi * 2 + 1];
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(m.lines.slice(s * 3, (s + c) * 3), 3));
+      // lines are 1 px in WebGL: draw a thin tube along the edge so it stands out
+      const pts = [];
+      for (let k = 0; k < c; k += 2) pts.push([new THREE.Vector3().fromArray(m.lines, (s + k) * 3), new THREE.Vector3().fromArray(m.lines, (s + k + 1) * 3)]);
+      const rad = camera.position.distanceTo(orbit.target) * 0.0035;
+      for (const [a, b] of pts) {
+        const len = a.distanceTo(b); if (len < 1e-6) continue;
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, len, 6, 1, true), new THREE.MeshBasicMaterial({ color }));
+        cyl.position.copy(a).add(b).multiplyScalar(0.5);
+        cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+        grp.add(cyl);
+      }
+    }
+  }
+  return grp;
+}
+function clearObj(o) { if (!o) return; scene.remove(o); o.traverse(x => { x.geometry?.dispose?.(); x.material?.dispose?.(); }); }
+/** Show what the selected step has clicked (gold). */
+function showPicked() {
+  clearObj(markObj); markObj = null; needs = true;
+  const ft = doc.features.find(x => x.id === sel), m = curMesh;
+  if (!ft || !m || !meshObj) return;
+  const list = [];
+  for (const [k, , , type, show] of KINDS[ft.kind].fields) {
+    if (!PICK_TYPES.has(type) || (show && !show(ft.f))) continue;
+    const v = ft.f[k];
+    if (type === 'face' && v?.p) list.push({ kind: 'face', gi: nearestFace(m, v) });
+    if (type === 'faces') (v || []).forEach(pk => list.push({ kind: 'face', gi: nearestFace(m, pk) }));
+    if (type === 'edges') (v || []).forEach(p => list.push({ kind: 'edge', gi: nearestEdge(m, p) }));
+  }
+  // on the finished part the picks may have been used up by the step itself: only show them while clicking
+  if (!list.length || !pick) return;
+  markObj = groupObject(m, list, MARK, 0.55); scene.add(markObj);
+}
+function pickStatus() {
+  const what = pick.type === 'edges' ? 'Click the edges to use (click again to drop one)' : pick.type === 'faces' ? 'Click the faces to leave open (click again to drop one)' : 'Click a flat face';
+  setStatus(`${what}. Showing the part before this step. Press Esc or Done when finished.`);
+}
+function startPick(ftId, key, type) {
+  pick = { ft: ftId, key, type };
+  sel = ftId;
+  canvasEl().style.cursor = 'crosshair';
+  renderEditor(); rebuild(true);
+}
+function endPick(rerender = true) {
+  if (!pick) return;
+  pick = null; clearObj(hlObj); hlObj = null; clearObj(markObj); markObj = null;
+  canvasEl().style.cursor = '';
+  if (rerender) { renderEditor(); rebuild(true); }
+}
+const canvasEl = () => $('#cadCanvas');
+function hitAt(e) {
+  if (!curMesh || !meshObj) return null;
+  const rc = canvasEl().getBoundingClientRect();
+  ndc.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  if (pick.type === 'edges') {
+    ray.params.Line.threshold = camera.position.distanceTo(orbit.target) * 0.012;
+    // the nearest edge in front of the surface (edges behind the part don't count)
+    const front = ray.intersectObject(meshObj)[0]?.distance ?? Infinity;
+    const h = ray.intersectObject(edgeObj).find(x => x.distance <= front + 0.5); if (!h) return null;
+    const gi = groupOf(curMesh.eg, h.index);
+    return gi < 0 ? null : { kind: 'edge', gi, p: edgeMid(curMesh, gi) };
+  }
+  const h = ray.intersectObject(meshObj)[0]; if (!h) return null;
+  const gi = groupOf(curMesh.fg, h.faceIndex * 3);
+  if (gi < 0) return null;
+  return { kind: 'face', gi, p: h.point.toArray(), n: triNormal(curMesh, curMesh.fg[gi * 2]).toArray(), flat: faceIsFlat(curMesh, gi) };
+}
+function onPickMove(e) {
+  if (!pick) return;
+  const h = hitAt(e);
+  clearObj(hlObj); hlObj = null; needs = true;
+  if (h) { hlObj = groupObject(curMesh, [h], h.kind === 'face' && !h.flat ? 0x888888 : HL, 0.45); scene.add(hlObj); }
+}
+function onPickClick(e) {
+  const h = hitAt(e); if (!h) return;
+  const ft = doc.features.find(x => x.id === pick.ft); if (!ft) return endPick();
+  if (h.kind === 'face' && !h.flat) { H.toast('Pick a flat face: curved faces can\'t be sketched on or left open yet', 'warn'); return; }
+  if (pick.type === 'face') {
+    ft.f[pick.key] = { p: r4(h.p), n: r4(h.n) };
+    pick = null; canvasEl().style.cursor = ''; clearObj(hlObj); hlObj = null;
+    changed(); renderEditor();
+    return;
+  }
+  const list = Array.isArray(ft.f[pick.key]) ? ft.f[pick.key].slice() : [];
+  const same = pick.type === 'edges' ? list.findIndex(p => nearestEdge(curMesh, p) === h.gi) : list.findIndex(pk => nearestFace(curMesh, pk) === h.gi);
+  if (same >= 0) list.splice(same, 1);
+  else list.push(pick.type === 'edges' ? r4(h.p) : { p: r4(h.p), n: r4(h.n) });
+  ft.f[pick.key] = list;
+  changed(); renderEditor();
 }
 
 function fit() {
@@ -397,7 +586,7 @@ export function show() {
   if (!undoStack.length) undoStack.push(JSON.stringify(doc));
   renderAll(); needs = true; rebuild(true);
 }
-export function hide() { if (root) root.hidden = true; }
+export function hide() { endPick(false); if (root) root.hidden = true; }
 export const isOpen = () => !!root && !root.hidden;
 
 /** The CAD part kept in the design (null if the user never made one). */

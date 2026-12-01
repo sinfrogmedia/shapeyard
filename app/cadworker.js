@@ -1,7 +1,9 @@
 // CAD engine worker: rebuilds a solid from a list of features with replicad (OpenCascade compiled to WebAssembly).
 // The page works out every formula first and sends plain numbers; this file only builds geometry.
 // Messages in:  {id, kind:'build', features} | {id, kind:'export', format:'stl'|'step', features}
-// Messages out: {id, ok, mesh:{pos, nrm, idx, lines}, errors:{featureId: text}, volume, bbox} | {id, blob} | {id, fatal}
+// Messages out: {id, ok, mesh:{pos, nrm, idx, lines, fg, eg}, errors:{featureId: text}, volume, bbox} | {id, blob} | {id, fatal}
+// Clicked faces and edges are kept as a point on the model (plus the face's direction). After any change the
+// nearest matching face or edge is found again, so a pick keeps following its face when sizes change.
 import opencascade from './vendor/replicad-opencascadejs/replicad_single.js?v=__BUILD__';
 import * as R from './vendor/replicad/replicad.js?v=__BUILD__';
 
@@ -9,6 +11,51 @@ const ready = (async () => { R.setOC(await opencascade()); })();
 
 const PLANES = { top: 'XY', front: 'XZ', right: 'YZ' };
 const pos = n => Math.max(+n || 0, 0.01);
+
+/* --- small vector helpers (plain [x, y, z] arrays) --- */
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = a => { const l = Math.hypot(...a) || 1; return mul(a, 1 / l); };
+const arr = v => [v.x, v.y, v.z];
+
+/** The flat face a click points at: same direction, nearest to the clicked spot. */
+function resolveFace(body, pick) {
+  if (!body) throw new Error('make a solid first');
+  if (!pick?.p) throw new Error('click a face on the model first (the button under this step)');
+  const v = R.makeVertex(pick.p), n0 = unit(pick.n || [0, 0, 1]);
+  let best = null, bd = Infinity;
+  for (const F of body.faces) {
+    if (F.geomType !== 'PLANE') continue;
+    if (dot(arr(F.normalAt()), n0) < 0.985) continue;
+    const d = R.measureDistanceBetween(F, v);
+    if (d < bd) { bd = d; best = F; }
+  }
+  if (!best) throw new Error('the clicked face is gone: click a flat face again');
+  return best;
+}
+
+/** A sketch plane on a flat face: origin at the face's middle, X along the world's X (or level, on a wall). */
+function facePlane(F) {
+  const n = unit(arr(F.normalAt()));
+  const o = arr(F.center);
+  const x = Math.abs(n[2]) > 0.9 ? [1, 0, 0] : unit(cross([0, 0, 1], n));
+  return { o, n, x, y: cross(n, x) };
+}
+
+/** Clicked edges: the nearest edge to each clicked spot. */
+function resolveEdges(body, picks) {
+  if (!picks?.length) throw new Error('click the edges on the model first (the button under this step)');
+  const all = body.edges, out = [];
+  for (const p of picks) {
+    const v = R.makeVertex(p);
+    let best = null, bd = Infinity;
+    for (const E of all) { const d = R.measureDistanceBetween(E, v); if (d < bd) { bd = d; best = E; } }
+    if (best && !out.some(e => e.isSame(best))) out.push(best);
+  }
+  return out;
+}
 
 /** One flat outline, centred on (0,0) of its sketch plane. */
 function outline(f) {
@@ -45,17 +92,21 @@ function copies(f) {
   return out;
 }
 
-function extrudeFeature(f) {
+function extrudeFeature(f, body) {
   const dist = +f.dist || 0;
   if (Math.abs(dist) < 0.001) throw new Error('the distance is 0');
+  const fp = f.plane === 'face' ? facePlane(resolveFace(body, f.face)) : null;
+  // on a clicked face a cut goes into the part; anything else grows out of it
+  const len = f.both ? Math.abs(dist) : fp && f.op === 'cut' ? -Math.abs(dist) : dist;
+  const taper = f.taper ? { extrusionProfile: { profile: 'linear', endFactor: Math.max(0.01, 1 - (+f.taper) / 100) } } : undefined;
   let solid = null;
   for (const c of copies(f)) {
     let d = outline(f);
     if (c.rot) d = d.rotate(c.rot, [0, 0]);
     d = d.translate(c.x, c.y);
     const start = (+f.offset || 0) - (f.both ? Math.abs(dist) / 2 : 0);
-    const sk = d.sketchOnPlane(PLANES[f.plane] || 'XY', start);
-    const s = sk.extrude(f.both ? Math.abs(dist) : dist, f.taper ? { extrusionProfile: { profile: 'linear', endFactor: Math.max(0.01, 1 - (+f.taper) / 100) } } : undefined);
+    const sk = fp ? d.sketchOnPlane(new R.Plane(add(fp.o, mul(fp.n, start)), fp.x, fp.n)) : d.sketchOnPlane(PLANES[f.plane] || 'XY', start);
+    const s = sk.extrude(len, taper);
     solid = solid ? solid.fuse(s) : s;
   }
   return solid;
@@ -75,24 +126,27 @@ function revolveFeature(f) {
 
 function holeFeature(f, body) {
   if (!body) throw new Error('make a solid first');
-  const [[, , z0], [, , z1]] = body.boundingBox.bounds;
-  const r = pos(f.dia) / 2, through = !(+f.depth > 0), fromTop = f.from !== 'bottom';
+  const [lo, hi] = body.boundingBox.bounds;
+  const r = pos(f.dia) / 2, through = !(+f.depth > 0), cb = +f.cbDia > f.dia && +f.cbDepth > 0;
+  // drill along -n from a start point on the surface: the top, the bottom or a clicked face
+  let fp;
+  if (f.from === 'face') fp = facePlane(resolveFace(body, f.face));
+  else if (f.from === 'bottom') fp = { o: [0, 0, lo[2]], n: [0, 0, -1], x: [1, 0, 0], y: [0, -1, 0] };
+  else fp = { o: [0, 0, hi[2]], n: [0, 0, 1], x: [1, 0, 0], y: [0, 1, 0] };
+  const span = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 2 + 2;
+  const down = mul(fp.n, -1);
   let tool = null;
   for (const c of copies(f)) {
-    const len = through ? (z1 - z0) + 2 : +f.depth + 1;
-    const base = through ? z0 - 1 : fromTop ? z1 - +f.depth : z0 - 1;
-    let t = R.makeCylinder(r, len, [c.x, c.y, base], [0, 0, 1]);
-    if (+f.cbDia > f.dia && +f.cbDepth > 0) {
-      const cb = fromTop ? R.makeCylinder(+f.cbDia / 2, +f.cbDepth + 1, [c.x, c.y, z1 - +f.cbDepth], [0, 0, 1])
-                         : R.makeCylinder(+f.cbDia / 2, +f.cbDepth + 1, [c.x, c.y, z0 - 1], [0, 0, 1]);
-      t = t.fuse(cb);
-    }
+    const top = add(add(fp.o, mul(fp.x, c.x)), mul(fp.y, c.y));
+    const start = add(top, mul(fp.n, 1));                       // start 1 mm above the surface
+    let t = R.makeCylinder(r, through ? span : +f.depth + 1, start, down);
+    if (cb) t = t.fuse(R.makeCylinder(+f.cbDia / 2, +f.cbDepth + 1, start, down));
     tool = tool ? tool.fuse(t) : t;
   }
   return body.cut(tool);
 }
 
-/** Pick edges or faces by a simple word. */
+/** Pick edges by a simple word. */
 function edgePick(which, body) {
   const [[, , z0], [, , z1]] = body.boundingBox.bounds;
   switch (which) {
@@ -104,6 +158,27 @@ function edgePick(which, body) {
   }
 }
 
+function roundEdges(f, body) {
+  if (!body) throw new Error('make a solid first');
+  const r = pos(f.r), op = (rad, filter) => f.kind === 'fillet' ? body.fillet(rad, filter) : body.chamfer(rad, filter);
+  if (f.edges === 'picked') {
+    const chosen = resolveEdges(body, f.picks);
+    return op(e => (chosen.some(c => c.isSame(e)) ? r : null));
+  }
+  return op(r, edgePick(f.edges, body));
+}
+
+function shellFeature(f, body) {
+  if (!body) throw new Error('make a solid first');
+  if (f.open === 'picked') {
+    if (!f.faces?.length) throw new Error('click the open face(s) on the model first (the button under this step)');
+    const planes = f.faces.map(pk => { const p = facePlane(resolveFace(body, pk)); return new R.Plane(p.o, p.x, p.n); });
+    return body.shell(pos(f.t), x => x.either(planes.map(pl => y => y.inPlane(pl))));
+  }
+  const [[, , z0], [, , z1]] = body.boundingBox.bounds;
+  return body.shell(pos(f.t), x => x.inPlane('XY', f.open === 'bottom' ? z0 : z1));
+}
+
 function build(features) {
   let body = null;
   const errors = {};
@@ -113,25 +188,14 @@ function build(features) {
       let next = body;
       switch (f.kind) {
         case 'extrude': case 'revolve': {
-          const s = f.kind === 'extrude' ? extrudeFeature(f) : revolveFeature(f);
+          const s = f.kind === 'extrude' ? extrudeFeature(f, body) : revolveFeature(f);
           if (!body) { if (f.op === 'cut' || f.op === 'intersect') throw new Error('nothing to cut yet: the first shape must add'); next = s; }
           else next = f.op === 'cut' ? body.cut(s) : f.op === 'intersect' ? body.intersect(s) : body.fuse(s);
           break;
         }
         case 'hole': next = holeFeature(f, body); break;
-        case 'fillet': case 'chamfer': {
-          if (!body) throw new Error('make a solid first');
-          const r = pos(f.r);
-          next = f.kind === 'fillet' ? body.fillet(r, edgePick(f.edges, body)) : body.chamfer(r, edgePick(f.edges, body));
-          break;
-        }
-        case 'shell': {
-          if (!body) throw new Error('make a solid first');
-          const [[, , z0], [, , z1]] = body.boundingBox.bounds;
-          const z = f.open === 'bottom' ? z0 : z1;
-          next = body.shell(pos(f.t), x => x.inPlane('XY', z));
-          break;
-        }
+        case 'fillet': case 'chamfer': next = roundEdges(f, body); break;
+        case 'shell': next = shellFeature(f, body); break;
         case 'mirror': {
           if (!body) throw new Error('make a solid first');
           const m = body.clone().mirror(PLANES[f.plane] || 'YZ', [0, 0, 0]);
@@ -141,7 +205,16 @@ function build(features) {
         default: throw new Error('unknown feature');
       }
       if (!next) throw new Error('it made nothing');
-      if (next !== body && R.measureVolume(next) < 1e-6) throw new Error('nothing is left of the solid after this step');
+      if (next !== body) {
+        const v = R.measureVolume(next);
+        if (v < 1e-6) throw new Error('nothing is left of the solid after this step');
+        // the engine sometimes hands the part back untouched instead of failing: say so
+        if (body && Math.abs(v - R.measureVolume(body)) < 1e-6) {
+          if (f.kind === 'shell') throw new Error('the walls could not be made. Hollow before rounding the open edge, or use a thinner wall');
+          if (f.kind === 'fillet' || f.kind === 'chamfer') throw new Error('no edges were changed: check which edges are chosen');
+          if (f.kind === 'hole' || f.op === 'cut') throw new Error('this cut misses the part: check its position');
+        }
+      }
       body = next;
     } catch (e) {
       errors[f.id] = cleanError(e, f.kind);
@@ -154,7 +227,7 @@ function cleanError(e, kind) {
   const m = String(e?.message ?? e);
   const occ = (typeof WebAssembly !== 'undefined' && WebAssembly.Exception && e instanceof WebAssembly.Exception) || m.startsWith('[object');
   if (occ && kind === 'shell') return 'the walls could not be made. If edges were rounded before this step, round them after it instead (or use a radius bigger than the wall)';
-  if (occ && (kind === 'fillet' || kind === 'chamfer')) return 'the edges could not be rounded: try a smaller size';
+  if (occ && (kind === 'fillet' || kind === 'chamfer')) return 'the edges could not be rounded: try a smaller size, or click only sharp edges';
   if (occ || /^\d+$/.test(m) || /BRep|Standard_|OCC|Failed/.test(m)) return 'the CAD engine could not do this step (try a smaller size or radius)';
   return m;
 }
@@ -162,7 +235,10 @@ function cleanError(e, kind) {
 function meshOf(body) {
   const m = body.mesh({ tolerance: 0.02, angularTolerance: 0.15 });
   const l = body.meshEdges({ tolerance: 0.02, angularTolerance: 0.15 });
-  return { pos: new Float32Array(m.vertices), nrm: new Float32Array(m.normals), idx: new Uint32Array(m.triangles), lines: new Float32Array(l.lines) };
+  return {
+    pos: new Float32Array(m.vertices), nrm: new Float32Array(m.normals), idx: new Uint32Array(m.triangles), lines: new Float32Array(l.lines),
+    fg: new Int32Array(m.faceGroups.flatMap(g => [g.start, g.count])), eg: new Int32Array(l.edgeGroups.flatMap(g => [g.start, g.count])),
+  };
 }
 
 self.onmessage = async ({ data }) => {
@@ -184,7 +260,7 @@ self.onmessage = async ({ data }) => {
     if (!body) { self.postMessage({ id, ok: true, mesh: null, errors, volume: 0, bbox: null }); return; }
     const mesh = meshOf(body);
     self.postMessage({ id, ok: true, mesh, errors, volume: R.measureVolume(body), bbox: body.boundingBox.bounds },
-      [mesh.pos.buffer, mesh.nrm.buffer, mesh.idx.buffer, mesh.lines.buffer]);
+      [mesh.pos.buffer, mesh.nrm.buffer, mesh.idx.buffer, mesh.lines.buffer, mesh.fg.buffer, mesh.eg.buffer]);
   } catch (e) {
     self.postMessage({ id, fatal: cleanError(e) });
   }

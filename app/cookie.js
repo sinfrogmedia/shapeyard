@@ -23,9 +23,10 @@ export const KINDS = {
   practice: { label: 'Practice cookie', hint: 'A printed cookie, the shape your cutter makes, to try a design without baking' },
   topper: { label: 'Cake topper', hint: 'The picture as a flat plaque with raised lines, on a stick' },
 sandwich: { label: 'Sandwich cutter', hint: 'Cuts two layers of dough and seals the edge with a blunt ring inside the blade; a matching sealer stamp presses the top' },  roller: { label: 'Texture roller', hint: 'A roller that presses the picture into dough, repeated all the way round (slide it on a dowel)' },
+cakepop: { label: 'Cake pop mold', hint: 'A blunt mold ring with a slot for the stick, and a plunger that presses the shape and its picture' },
 };
-const CUTS = ['cutter', 'imprint', 'cutterStamp', 'sandwich'];        // things with a blade
-const STAMPS = ['stamp', 'cutterStamp', 'sandwich'];
+const CUTS = ['cutter', 'imprint', 'cutterStamp', 'sandwich', 'cakepop'];        // things with a blade
+const STAMPS = ['stamp', 'cutterStamp', 'sandwich', 'cakepop'];
 export const SHAPES = { circle: 'Circle', oval: 'Oval', square: 'Square', heart: 'Heart', star: 'Star', cloud: 'Cloud' };
 // [key, label, default, type, section, show?]  type: num:min:max:step | bool | sel:a=A|b=B
 const F = [
@@ -43,9 +44,11 @@ const F = [
   ['tipH', 'Edge taper height (mm)', 3, 'num:0.4:10:0.1', 'Blade', s => CUTS.includes(s.kind) && s.sharp],
   ['symmetric', 'Taper both sides', false, 'bool', 'Blade', s => CUTS.includes(s.kind) && s.sharp],
 ['fondant', 'Fondant blade (thin, tapered all the way, almost no flange)', false, 'bool', 'Blade', s => CUTS.includes(s.kind)],
+['extraBlade', 'Extra blade inside (a double outline)', false, 'bool', 'Blade', s => CUTS.includes(s.kind) && s.kind !== 'sandwich'],  ['extraGap', 'Gap to the extra blade (mm)', 3, 'num:0.8:20:0.1', 'Blade', s => CUTS.includes(s.kind) && s.extraBlade],  ['extraDrop', 'Extra blade shorter by (mm)', 0, 'num:0:10:0.1', 'Blade', s => CUTS.includes(s.kind) && s.extraBlade],  ['stickD', 'Stick slot width (mm)', 4.5, 'num:2:10:0.1', 'Blade', s => s.kind === 'cakepop'],
   // handle
   ['baseH', 'Handle height (mm)', 2, 'num:0.6:10:0.1', 'Handle', s => CUTS.includes(s.kind)],
   ['baseW', 'Handle width (mm)', 4, 'num:0:20:0.1', 'Handle', s => CUTS.includes(s.kind)],
+['roundEdge', 'Rounded handle edge', false, 'bool', 'Handle', s => CUTS.includes(s.kind)],
   // imprint
   ['lineT', 'Imprint line width (mm)', 1, 'num:0.4:5:0.05', 'Imprint', s => s.kind === 'imprint' || s.kind === 'practice'],
   ['imprintD', 'Imprint depth (mm)', 3, 'num:0.5:15:0.1', 'Imprint', s => s.kind === 'imprint'],
@@ -63,7 +66,8 @@ const F = [
 ['sheetH', 'Sheet thickness (mm)', 1.2, 'num:0.4:4:0.1', 'Stencil', s => s.kind === 'stencil'],  ['sheetMargin', 'Margin round the picture (mm)', 8, 'num:2:30:0.5', 'Stencil', s => s.kind === 'stencil'],  ['sheetShape', 'Sheet shape', 'rect', 'sel:rect=Rectangle|outline=Follows the outline', 'Stencil', s => s.kind === 'stencil'],  ['rim', 'Raised rim width (mm, 0 = none)', 3, 'num:0:10:0.5', 'Stencil', s => s.kind === 'stencil'],  ['cookieH', 'Cookie thickness (mm)', 6, 'num:2:15:0.1', 'Practice cookie', s => s.kind === 'practice'],  ['cookieRecess', 'Imprint depth in the cookie (mm)', 1.5, 'num:0.3:5:0.1', 'Practice cookie', s => s.kind === 'practice'],  ['topperBorder', 'Border round the picture (mm)', 2, 'num:0:10:0.5', 'Cake topper', s => s.kind === 'topper'],  ['stickW', 'Stick width (mm)', 8, 'num:3:20:0.5', 'Cake topper', s => s.kind === 'topper'],  ['stickL', 'Stick length (mm)', 45, 'num:10:120:1', 'Cake topper', s => s.kind === 'topper'],
   // picture
   ['bgTol', 'Background tolerance', 40, 'num:0:160:1', 'Picture', s => s.src === 'image'],
-  ['lineThr', 'Dark lines threshold', 110, 'num:10:240:1', 'Picture', s => s.src === 'image'],
+['imprintFrom', 'Lines come from', 'dark', 'sel:dark=Dark lines in the picture|edges=Where colours meet|both=Both', 'Picture', s => s.src === 'image'],  ['edgeThr', 'Colour difference for an edge', 60, 'num:10:200:1', 'Picture', s => s.src === 'image' && s.imprintFrom !== 'dark'],
+  ['lineThr', 'Dark lines threshold', 110, 'num:10:240:1', 'Picture', s => s.src === 'image' && s.imprintFrom !== 'edges'],
   ['fillGaps', 'Close small gaps in the outline (mm)', 0.6, 'num:0:5:0.1', 'Picture', s => s.src === 'image'],
   ['detail', 'Smallest detail kept (mm)', 0.4, 'num:0:3:0.05', 'Picture'],
 ];
@@ -71,6 +75,10 @@ const factory = () => Object.fromEntries([['src', 'shape'], ['shape', 'heart'], 
 /** Your own starting settings (blade, handle, imprint…), kept in this browser. The picture and shape aren't part of them. */
 const MY_DEFAULTS = 'shapeyard.cookie.defaults';
 const myDefaults = () => { try { return JSON.parse(localStorage.getItem(MY_DEFAULTS) || 'null'); } catch { return null; } };
+/** Named settings profiles (also kept in this browser). */
+const PROFILES = 'shapeyard.cookie.profiles';
+const profiles = () => { try { return JSON.parse(localStorage.getItem(PROFILES) || '{}') || {}; } catch { return {}; } };
+const saveProfiles = all => { try { localStorage.setItem(PROFILES, JSON.stringify(all)); } catch { H?.toast?.('Could not save profiles in this browser', 'error'); } };
 export const defaults = () => {
   const d = factory(), mine = myDefaults();
   if (mine) for (const [k] of F) if (k in mine) d[k] = mine[k];
@@ -105,14 +113,26 @@ function buildMasks(s, image) {
   const pad = Math.ceil((Math.max(s.baseW, s.kind === 'stencil' ? s.sheetMargin : 0, s.topperBorder || 0) + s.bladeT + 4) / res);
   let sil, lines = null, w, h;
   if (s.src === 'image' && image) {
-    const img = image, iw = image.width, ih = image.height; // an ImageData
+    const img = image; // an ImageData
+    // crop to the drawing itself (not the empty margin round it), so the size you set is the outline's size
+    const sd0 = img.data, W0 = img.width, H0 = img.height, tol0 = s.bgTol * s.bgTol * 3;
+    const r0 = [sd0[0], sd0[1], sd0[2]];
+    let bx0 = W0, bx1 = -1, by0 = H0, by1 = -1;
+    for (let y = 0; y < H0; y++) for (let x = 0; x < W0; x++) {
+      const i = (x + y * W0) * 4; if (sd0[i + 3] < 128) continue;
+      const a = sd0[i] - r0[0], b = sd0[i + 1] - r0[1], e = sd0[i + 2] - r0[2];
+      if (sd0[3] >= 128 && a * a + b * b + e * e <= tol0) continue;
+      if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
+    }
+    if (bx1 < bx0) { bx0 = 0; by0 = 0; bx1 = W0 - 1; by1 = H0 - 1; }
+    const iw = bx1 - bx0 + 1, ih = by1 - by0 + 1;
     // scale: the part's size in px
-    const aspect = iw / ih, long = Math.max(iw, ih);
+    const long = Math.max(iw, ih);
     const target = s.sizeOf === 'w' ? s.size / res * (long / iw) : s.sizeOf === 'h' ? s.size / res * (long / ih) : s.size / res;
     const k = target / long;
     w = Math.round(iw * k) + pad * 2; h = Math.round(ih * k) + pad * 2;
     const src = document.createElement('canvas'); src.width = iw; src.height = ih;
-    src.getContext('2d').putImageData(img, 0, 0);
+    src.getContext('2d').putImageData(img, -bx0, -by0);
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d', { willReadFrequently: true });
     g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
@@ -122,8 +142,10 @@ function buildMasks(s, image) {
     const d = g.getImageData(0, 0, w, h).data;
     // background: near the corner colour (white here), flood-filled in from the edges
     const n = w * h, bg = new Uint8Array(n), tol = s.bgTol * s.bgTol * 3;
-    const ref = [d[(pad * w + pad) * 4] ?? 255, d[(pad * w + pad) * 4 + 1] ?? 255, d[(pad * w + pad) * 4 + 2] ?? 255];
-    const isBg = p => { const i = p * 4; if (d[i + 3] < 128) return true; const a = d[i] - ref[0], b = d[i + 1] - ref[1], e = d[i + 2] - ref[2]; return a * a + b * b + e * e <= tol; };
+    // the background colour: the original picture's corner (white where the picture is see-through)
+    const ref = sd0[3] < 128 ? [255, 255, 255] : r0;
+    const inPad = p => { const x = p % w, y = (p / w) | 0; return x < pad || y < pad || x >= w - pad || y >= h - pad; };
+    const isBg = p => { if (inPad(p)) return true; const i = p * 4; if (d[i + 3] < 128) return true; const a = d[i] - ref[0], b = d[i + 1] - ref[1], e = d[i + 2] - ref[2]; return a * a + b * b + e * e <= tol; };
     const stack = [];
     for (let x = 0; x < w; x++) { stack.push(x, x + (h - 1) * w); }
     for (let y = 0; y < h; y++) { stack.push(y * w, y * w + w - 1); }
@@ -133,7 +155,18 @@ function buildMasks(s, image) {
     if (s.fillGaps > 0) sil = closeMask(sil, w, h, s.fillGaps / res);
     sil = fillHoles(sil, w, h);
     lines = new Uint8Array(n);
-    for (let p = 0; p < n; p++) { const i = p * 4; lines[p] = sil[p] && (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) < s.lineThr ? 1 : 0; }
+    const from = s.imprintFrom || 'dark';
+    if (from !== 'edges') for (let p = 0; p < n; p++) { const i = p * 4; lines[p] = sil[p] && (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) < s.lineThr ? 1 : 0; }
+    if (from !== 'dark') {
+      // where one colour meets another inside the outline: for pictures drawn as coloured areas, not outlines
+      const t2 = s.edgeThr * s.edgeThr, diff = (a, b) => { const i = a * 4, j = b * 4, x = d[i] - d[j], y = d[i + 1] - d[j + 1], z = d[i + 2] - d[j + 2]; return x * x + y * y + z * z; };
+      // compare pixels 3 apart: scaling softens a colour change over a few pixels
+      const k = 3;
+      for (let y = 0; y < h - k; y++) for (let x = 0; x < w - k; x++) {
+        const p = x + y * w;
+        if (sil[p] && sil[p + k] && sil[p + k * w] && (diff(p, p + k) > t2 || diff(p, p + k * w) > t2)) lines[p + ((k / 2) | 0) * (1 + w)] = 1;
+      }
+    }
   } else {
     const poly = s.shape === 'star' ? starPoly() : shapePoly(s.shape);
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -208,13 +241,33 @@ function buildOne(M, s) {
   if (s.kind !== 'stamp') {
     // handle (flange) at the bottom: the wall plus the handle width outside it
     const flange = s.fondant ? Math.min(s.baseW, 1.5) : s.baseW; // a fondant blade has almost no flange
-    cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi && sd[p] <= wo + flange), M, 0, s.baseH, cx, cy, s.detail));
+    // an extra blade further in shares the handle: the handle reaches in to it
+    const inEdge = s.extraBlade ? wi - s.extraGap - t : wi;
+    if (s.roundEdge && flange > 0.6) {
+      // round the handle's top outer edge so it is kind to the hand (it prints fine: it only steps inwards)
+      const r = Math.min(s.baseH * 0.8, flange, 2), body = s.baseH - r, steps = Math.max(3, Math.round(r / 0.2));
+      cutterGeos.push(extrudeMask(band(n, p => sd[p] >= inEdge && sd[p] <= wo + flange), M, 0, body, cx, cy, s.detail));
+      for (let i = 0; i < steps; i++) {
+        const dz = r * (i + 1) / steps, inset = r - Math.sqrt(Math.max(0, r * r - dz * dz));
+        cutterGeos.push(extrudeMask(band(n, p => sd[p] >= inEdge && sd[p] <= wo + flange - inset), M, body + r * i / steps, body + r * (i + 1) / steps, cx, cy, s.detail));
+      }
+    } else cutterGeos.push(extrudeMask(band(n, p => sd[p] >= inEdge && sd[p] <= wo + flange), M, 0, s.baseH, cx, cy, s.detail));
+    if (s.extraBlade) cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi - s.extraGap - t && sd[p] <= wi - s.extraGap), M, s.baseH, s.bladeH - s.extraDrop, cx, cy, s.detail));
+    // a cake pop mold has a slot in its wall, at the bottom of the outline, for the stick
+    let slot = null;
+    if (s.kind === 'cakepop') {
+      let by = 0, bx = 0, cnt = 0;
+      for (let p = 0; p < n; p++) if (M.sil[p]) { const y = (p / M.w) | 0; if (y > by) by = y; }
+      for (let p = 0; p < n; p++) if (M.sil[p] && ((p / M.w) | 0) >= by - 1) { bx += p % M.w; cnt++; }
+      bx /= cnt; const half = s.stickD / 2 / M.res, reach = (t + 2) / M.res;
+      slot = band(n, p => { const x = p % M.w, y = (p / M.w) | 0; return Math.abs(x - bx) <= half && y >= by - reach; });
+    }
     if (M.extraHandle) cutterGeos.push(extrudeMask(band(n, p => M.extraHandle[p] && sd[p] >= wi), M, 0, s.baseH, cx, cy, s.detail));
     // the wall: full width up to where the edge starts to taper, then thinner layers to the tip
     // (a fondant blade tapers over its whole height, for a thin delicate edge)
-    const taperH = s.fondant ? s.bladeH - s.baseH - 0.4 : s.sharp ? Math.min(s.tipH, s.bladeH - s.baseH - 0.4) : 0;
+    const taperH = s.kind === 'cakepop' ? 0 : s.fondant ? s.bladeH - s.baseH - 0.4 : s.sharp ? Math.min(s.tipH, s.bladeH - s.baseH - 0.4) : 0;
     const wallTop = s.bladeH - taperH;
-    cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi && sd[p] <= wo), M, s.baseH, wallTop, cx, cy, s.detail));
+    cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi && sd[p] <= wo && !(slot && slot[p])), M, s.baseH, wallTop, cx, cy, s.detail));
     if (taperH > 0) {
       // 0.2 mm steps, a print layer each, so the slope prints smooth
       const steps = Math.min(20, Math.max(4, Math.round(taperH / 0.2))), tip = Math.min(s.tipT, t);
@@ -224,7 +277,7 @@ function buildOne(M, s) {
       for (let i = 0; i < steps; i++) {
         const f = (i + 1) / steps, width = t + (tip - t) * f;
         const [a, b] = s.symmetric ? [mid - width / 2, mid + width / 2] : [wi, wi + width];
-        cutterGeos.push(extrudeMask(band(n, p => sd[p] >= a && sd[p] <= b), M, wallTop + taperH * i / steps, wallTop + taperH * (i + 1) / steps, cx, cy, s.detail));
+        cutterGeos.push(extrudeMask(band(n, p => sd[p] >= a && sd[p] <= b && !(slot && slot[p])), M, wallTop + taperH * i / steps, wallTop + taperH * (i + 1) / steps, cx, cy, s.detail));
       }
     }
     if (s.kind === 'imprint' && M.lines) {
@@ -265,7 +318,7 @@ function buildOne(M, s) {
     if (deco.plate) cutterGeos.push(extrudeMask(deco.plate, M, 0, s.baseH, cx, cy, s.detail));
     if (deco.text) cutterGeos.push(extrudeMask(deco.text, M, s.baseH, s.baseH + s.textH, cx, cy, Math.min(s.detail, 0.2)));
     const g = merge(cutterGeos);
-    if (g) parts.push({ name: KINDS[s.kind === 'cutterStamp' ? 'cutter' : s.kind].label, geo: g });
+    if (g) parts.push({ name: s.kind === 'cakepop' ? 'Cake pop mold' : KINDS[s.kind === 'cutterStamp' ? 'cutter' : s.kind].label, geo: g });
   }
   if (STAMPS.includes(s.kind) && (s.kind !== 'sandwich' || s.sealer)) {
     // the stamp fits inside the cutter's wall with a gap; for a lone stamp it follows the outline itself
@@ -623,7 +676,11 @@ function renderPanel() {
   }).join('') + `<p class="muted small">${esc(KINDS[s.kind].hint)}.</p>
     <div class="ckdefaults"><button type="button" class="btn small" data-ckact="save" title="New cookie designs start with these settings">Save as my default</button>
       <button type="button" class="btn small" data-ckact="reset" title="Put back your default settings (the picture stays)">Reset to my default</button>
-      ${myDefaults() ? `<button type="button" class="hib small" data-ckact="factory" title="Forget your default and use the built-in settings">Use built-in settings</button>` : ''}</div>`;
+      ${myDefaults() ? `<button type="button" class="hib small" data-ckact="factory" title="Forget your default and use the built-in settings">Use built-in settings</button>` : ''}</div>
+    <div class="ckdefaults"><label class="ckf" style="flex:1;margin:0"><span>Settings profiles</span>
+      <select data-ckprofile><option value="">Choose a profile to use…</option>${Object.keys(profiles()).sort().map(nm => `<option value="${esc(nm)}">${esc(nm)}</option>`).join('')}</select></label>
+      <button type="button" class="btn small" data-ckact="psave" title="Keep these settings under a name, e.g. 'Fondant thin' or 'Big chunky'">Save as profile…</button>
+      ${Object.keys(profiles()).length ? `<button type="button" class="hib small" data-ckact="pdel" title="Delete a saved profile">Delete a profile…</button>` : ''}</div>`;
   $$('[data-k]', box).forEach(el => {
     const k = el.dataset.k;
     const set = () => { s[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value; const out = el.parentElement.querySelector('output'); if (out) out.textContent = el.value; };
@@ -634,6 +691,17 @@ function renderPanel() {
   });
   $$('[data-ckact]', box).forEach(b => b.addEventListener('click', () => {
     const keep = { src: s.src, shape: s.shape };
+    if (b.dataset.ckact === 'psave') {
+      const nm = (prompt('Name for this settings profile:', '') || '').trim().slice(0, 40);
+      if (!nm) return;
+      const all = profiles(); all[nm] = Object.fromEntries(F.map(([k]) => [k, s[k]]));
+      saveProfiles(all); H.toast(`Profile "${nm}" saved`); renderPanel(); return;
+    }
+    if (b.dataset.ckact === 'pdel') {
+      const all = profiles(), nm = (prompt('Delete which profile? Type its name:\n' + Object.keys(all).join(', '), '') || '').trim();
+      if (!nm || !all[nm]) return;
+      delete all[nm]; saveProfiles(all); H.toast(`Profile "${nm}" deleted`); renderPanel(); return;
+    }
     if (b.dataset.ckact === 'save') {
       try { localStorage.setItem(MY_DEFAULTS, JSON.stringify(Object.fromEntries(F.map(([k]) => [k, s[k]])))); H.toast('Saved: new cookie designs start with these settings'); }
       catch { H.toast('Could not save the default in this browser', 'error'); }
@@ -644,6 +712,11 @@ function renderPanel() {
     H.toast(b.dataset.ckact === 'factory' ? 'Built-in settings back' : 'Your default settings are back');
     renderPanel(); changed(true);
   }));
+  $('[data-ckprofile]', box)?.addEventListener('change', e => {
+    const p = profiles()[e.target.value]; if (!p) return;
+    s = { ...s, ...p, src: s.src, shape: s.shape };
+    H.toast(`Using profile "${e.target.value}"`); renderPanel(); changed(true);
+  });
   $$('details.cksec', box).forEach(d => d.addEventListener('toggle', () => { d.open ? openSecs.add(d.dataset.sec) : openSecs.delete(d.dataset.sec); }));
   $$('#cookieShapes [data-shape]').forEach(b => b.classList.toggle('on', s.src === 'shape' && b.dataset.shape === s.shape));
 }

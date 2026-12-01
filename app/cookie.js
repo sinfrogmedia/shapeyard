@@ -19,7 +19,12 @@ export const KINDS = {
   imprint: { label: 'Imprint cutter', hint: 'Cuts the outline and presses the lines of the picture into the dough' },
   stamp: { label: 'Stamp', hint: 'Presses the picture into a cookie that is already cut' },
   cutterStamp: { label: 'Cutter + stamp', hint: 'A cutter and a stamp that fits inside it' },
+  stencil: { label: 'Stencil', hint: 'A thin sheet with the picture cut out, for dusting sugar or cocoa, or airbrushing' },
+  practice: { label: 'Practice cookie', hint: 'A printed cookie, the shape your cutter makes, to try a design without baking' },
+  topper: { label: 'Cake topper', hint: 'The picture as a flat plaque with raised lines, on a stick' },
 };
+const CUTS = ['cutter', 'imprint', 'cutterStamp'];        // things with a blade
+const STAMPS = ['stamp', 'cutterStamp'];
 export const SHAPES = { circle: 'Circle', oval: 'Oval', square: 'Square', heart: 'Heart', star: 'Star', cloud: 'Cloud' };
 // [key, label, default, type, section, show?]  type: num:min:max:step | bool | sel:a=A|b=B
 const F = [
@@ -27,29 +32,32 @@ const F = [
   ['size', 'Size (mm)', 75, 'num:10:400:1', 'Essentials'],
   ['sizeOf', 'Size is the', 'long', 'sel:long=Longest side|w=Width|h=Height', 'Essentials'],
   ['mirror', 'Mirror the picture', false, 'bool', 'Essentials'],
+['set', 'One per separate shape in the picture', false, 'bool', 'Copies', s => s.src === 'image'],  ['pair', 'Also make a mirrored copy (left and right)', false, 'bool', 'Copies'],  ['multiX', 'Copies across (multi-cutter)', 1, 'num:1:6:1', 'Copies', s => s.kind === 'cutter' || s.kind === 'imprint'],  ['multiY', 'Copies down (multi-cutter)', 1, 'num:1:6:1', 'Copies', s => s.kind === 'cutter' || s.kind === 'imprint'],  ['multiGap', 'Gap between copies (mm)', 4, 'num:1:20:0.5', 'Copies', s => (s.kind === 'cutter' || s.kind === 'imprint') && s.multiX * s.multiY > 1],
   // blade
-  ['bladeH', 'Blade height (mm)', 12.5, 'num:3:40:0.1', 'Blade', s => s.kind !== 'stamp'],
-  ['bladeT', 'Blade thickness (mm)', 1.2, 'num:0.4:4:0.05', 'Blade', s => s.kind !== 'stamp'],
-  ['bladeAt', 'Blade sits', 'in', 'sel:in=Inside the outline|mid=Centred on the outline|out=Outside the outline', 'Blade', s => s.kind !== 'stamp'],
-  ['sharp', 'Sharp cutting edge', true, 'bool', 'Blade', s => s.kind !== 'stamp'],
-  ['tipT', 'Edge tip width (mm)', 0.45, 'num:0.2:2:0.05', 'Blade', s => s.kind !== 'stamp' && s.sharp],
-  ['tipH', 'Edge taper height (mm)', 3, 'num:0.4:10:0.1', 'Blade', s => s.kind !== 'stamp' && s.sharp],
-  ['symmetric', 'Taper both sides', false, 'bool', 'Blade', s => s.kind !== 'stamp' && s.sharp],
+  ['bladeH', 'Blade height (mm)', 12.5, 'num:3:40:0.1', 'Blade', s => CUTS.includes(s.kind)],
+  ['bladeT', 'Blade thickness (mm)', 1.2, 'num:0.4:4:0.05', 'Blade', s => CUTS.includes(s.kind) || s.kind === 'practice'],
+  ['bladeAt', 'Blade sits', 'in', 'sel:in=Inside the outline|mid=Centred on the outline|out=Outside the outline', 'Blade', s => CUTS.includes(s.kind) || s.kind === 'practice'],
+  ['sharp', 'Sharp cutting edge', true, 'bool', 'Blade', s => CUTS.includes(s.kind)],
+  ['tipT', 'Edge tip width (mm)', 0.45, 'num:0.2:2:0.05', 'Blade', s => CUTS.includes(s.kind) && s.sharp],
+  ['tipH', 'Edge taper height (mm)', 3, 'num:0.4:10:0.1', 'Blade', s => CUTS.includes(s.kind) && s.sharp],
+  ['symmetric', 'Taper both sides', false, 'bool', 'Blade', s => CUTS.includes(s.kind) && s.sharp],
+['fondant', 'Fondant blade (thin, tapered all the way, almost no flange)', false, 'bool', 'Blade', s => CUTS.includes(s.kind)],
   // handle
-  ['baseH', 'Handle height (mm)', 2, 'num:0.6:10:0.1', 'Handle', s => s.kind !== 'stamp'],
-  ['baseW', 'Handle width (mm)', 4, 'num:0:20:0.1', 'Handle', s => s.kind !== 'stamp'],
+  ['baseH', 'Handle height (mm)', 2, 'num:0.6:10:0.1', 'Handle', s => CUTS.includes(s.kind)],
+  ['baseW', 'Handle width (mm)', 4, 'num:0:20:0.1', 'Handle', s => CUTS.includes(s.kind)],
   // imprint
-  ['lineT', 'Imprint line width (mm)', 1, 'num:0.4:5:0.05', 'Imprint', s => s.kind === 'imprint'],
+  ['lineT', 'Imprint line width (mm)', 1, 'num:0.4:5:0.05', 'Imprint', s => s.kind === 'imprint' || s.kind === 'practice'],
   ['imprintD', 'Imprint depth (mm)', 3, 'num:0.5:15:0.1', 'Imprint', s => s.kind === 'imprint'],
   ['imprintBase', 'Plate behind the lines', true, 'bool', 'Imprint', s => s.kind === 'imprint'],
   ['imprintBaseW', 'Plate around each line (mm)', 2.5, 'num:0.5:20:0.1', 'Imprint', s => s.kind === 'imprint' && s.imprintBase],
   ['bars', 'Centre bars to hold loose lines', false, 'bool', 'Imprint', s => s.kind === 'imprint'],
   // stamp
-  ['gap', 'Gap to the cutter wall (mm)', 0.6, 'num:0:5:0.05', 'Stamp', s => s.kind === 'stamp' || s.kind === 'cutterStamp'],
-  ['plateH', 'Stamp plate thickness (mm)', 2.4, 'num:0.8:10:0.1', 'Stamp', s => s.kind === 'stamp' || s.kind === 'cutterStamp'],
-  ['reliefH', 'Raised picture height (mm)', 2, 'num:0.3:10:0.1', 'Stamp', s => s.kind === 'stamp' || s.kind === 'cutterStamp'],
-  ['reliefT', 'Raised line width (mm)', 1, 'num:0.4:5:0.05', 'Stamp', s => s.kind === 'stamp' || s.kind === 'cutterStamp'],
-  ['grip', 'Grip on the back', true, 'bool', 'Stamp', s => s.kind === 'stamp' || s.kind === 'cutterStamp'],
+  ['gap', 'Gap to the cutter wall (mm)', 0.6, 'num:0:5:0.05', 'Stamp', s => STAMPS.includes(s.kind)],
+  ['plateH', 'Stamp plate thickness (mm)', 2.4, 'num:0.8:10:0.1', 'Stamp', s => STAMPS.includes(s.kind) || s.kind === 'topper'],
+  ['reliefH', 'Raised picture height (mm)', 2, 'num:0.3:10:0.1', 'Stamp', s => STAMPS.includes(s.kind) || s.kind === 'topper'],
+  ['reliefT', 'Raised line width (mm)', 1, 'num:0.4:5:0.05', 'Stamp', s => STAMPS.includes(s.kind) || s.kind === 'topper'],
+  ['grip', 'Grip on the back', true, 'bool', 'Stamp', s => STAMPS.includes(s.kind)],
+['sheetH', 'Sheet thickness (mm)', 1.2, 'num:0.4:4:0.1', 'Stencil', s => s.kind === 'stencil'],  ['sheetMargin', 'Margin round the picture (mm)', 8, 'num:2:30:0.5', 'Stencil', s => s.kind === 'stencil'],  ['sheetShape', 'Sheet shape', 'rect', 'sel:rect=Rectangle|outline=Follows the outline', 'Stencil', s => s.kind === 'stencil'],  ['rim', 'Raised rim width (mm, 0 = none)', 3, 'num:0:10:0.5', 'Stencil', s => s.kind === 'stencil'],  ['cookieH', 'Cookie thickness (mm)', 6, 'num:2:15:0.1', 'Practice cookie', s => s.kind === 'practice'],  ['cookieRecess', 'Imprint depth in the cookie (mm)', 1.5, 'num:0.3:5:0.1', 'Practice cookie', s => s.kind === 'practice'],  ['topperBorder', 'Border round the picture (mm)', 2, 'num:0:10:0.5', 'Cake topper', s => s.kind === 'topper'],  ['stickW', 'Stick width (mm)', 8, 'num:3:20:0.5', 'Cake topper', s => s.kind === 'topper'],  ['stickL', 'Stick length (mm)', 45, 'num:10:120:1', 'Cake topper', s => s.kind === 'topper'],
   // picture
   ['bgTol', 'Background tolerance', 40, 'num:0:160:1', 'Picture', s => s.src === 'image'],
   ['lineThr', 'Dark lines threshold', 110, 'num:10:240:1', 'Picture', s => s.src === 'image'],
@@ -65,7 +73,7 @@ export const defaults = () => {
   if (mine) for (const [k] of F) if (k in mine) d[k] = mine[k];
   return d;
 };
-const SECTIONS = ['Essentials', 'Blade', 'Handle', 'Imprint', 'Stamp', 'Picture'];
+const SECTIONS = ['Essentials', 'Copies', 'Blade', 'Handle', 'Imprint', 'Stamp', 'Stencil', 'Practice cookie', 'Cake topper', 'Picture'];
 
 /* =====================================================================
    Input → masks: the outline (silhouette) and the picture's dark lines
@@ -91,7 +99,7 @@ function starPoly() { const P = []; for (let i = 0; i < 10; i++) { const r = i %
 /** Masks at `res` mm per pixel, with room around for the handle. */
 function buildMasks(s, image) {
   const res = Math.max(0.06, s.size / 1100);       // ~1100 px across the part
-  const pad = Math.ceil((Math.max(s.baseW, 0) + s.bladeT + 4) / res);
+  const pad = Math.ceil((Math.max(s.baseW, s.kind === 'stencil' ? s.sheetMargin : 0, s.topperBorder || 0) + s.bladeT + 4) / res);
   let sil, lines = null, w, h;
   if (s.src === 'image' && image) {
     const img = image, iw = image.width, ih = image.height; // an ImageData
@@ -138,7 +146,7 @@ function buildMasks(s, image) {
     const d = g.getImageData(0, 0, w, h).data;
     sil = new Uint8Array(w * h); for (let p = 0; p < w * h; p++) sil[p] = d[p * 4 + 3] > 127 ? 1 : 0;
   }
-  return { sil, lines, w, h, res };
+  return { sil, lines, w, h, res, pad };
 }
 function closeMask(m, w, h, r) {
   const dOut = KC.edt(m, w, h);                       // distance to the shape
@@ -181,9 +189,12 @@ function extrudeMask(mask, M, z0, z1, ox = 0, oy = 0, detail = 0.4) {
   return g.index ? g.toNonIndexed() : g;
 }
 
-/** Build every part. Returns [{name, geo}] laid out side by side, in mm, standing on z = 0. */
-export function build(s, image) {
-  const M = buildMasks(s, image), n = M.w * M.h, sd = signedDist(M);
+/** The parts for one outline (cutter, stamp…), centred on the origin, standing on z = 0. */
+function buildOne(M, s) {
+  const n = M.w * M.h, sd = signedDist(M);
+  if (s.kind === 'stencil') return buildStencil(M, s, sd);
+  if (s.kind === 'practice') return buildPractice(M, s, sd);
+  if (s.kind === 'topper') return buildTopper(M, s, sd);
   const cx = -M.w * M.res / 2, cy = M.h * M.res / 2; // centre the part on the origin
   const parts = [];
   const t = s.bladeT;
@@ -192,14 +203,17 @@ export function build(s, image) {
   const cutterGeos = [];
   if (s.kind !== 'stamp') {
     // handle (flange) at the bottom: the wall plus the handle width outside it
-    cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi && sd[p] <= wo + s.baseW), M, 0, s.baseH, cx, cy, s.detail));
+    const flange = s.fondant ? Math.min(s.baseW, 1.5) : s.baseW; // a fondant blade has almost no flange
+    cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi && sd[p] <= wo + flange), M, 0, s.baseH, cx, cy, s.detail));
+    if (M.extraHandle) cutterGeos.push(extrudeMask(band(n, p => M.extraHandle[p] && sd[p] >= wi), M, 0, s.baseH, cx, cy, s.detail));
     // the wall: full width up to where the edge starts to taper, then thinner layers to the tip
-    const taperH = s.sharp ? Math.min(s.tipH, s.bladeH - s.baseH - 0.4) : 0;
+    // (a fondant blade tapers over its whole height, for a thin delicate edge)
+    const taperH = s.fondant ? s.bladeH - s.baseH - 0.4 : s.sharp ? Math.min(s.tipH, s.bladeH - s.baseH - 0.4) : 0;
     const wallTop = s.bladeH - taperH;
     cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi && sd[p] <= wo), M, s.baseH, wallTop, cx, cy, s.detail));
     if (taperH > 0) {
-      // fine steps (0.1 mm, finer than a print layer) so the slope reads smooth
-      const steps = Math.min(30, Math.max(4, Math.round(taperH / 0.1))), tip = Math.min(s.tipT, t);
+      // 0.2 mm steps, a print layer each, so the slope prints smooth
+      const steps = Math.min(20, Math.max(4, Math.round(taperH / 0.2))), tip = Math.min(s.tipT, t);
       // the inner face (the one that shapes the cookie) runs straight up to the edge and the slope is on the
       // outside; "both sides" keeps the edge in the middle of the wall
       const mid = (wi + wo) / 2;
@@ -231,7 +245,7 @@ export function build(s, image) {
   if (s.kind === 'stamp' || s.kind === 'cutterStamp') {
     // the stamp fits inside the cutter's wall with a gap; for a lone stamp it follows the outline itself
     const inner = s.kind === 'stamp' ? -s.gap : wi - s.gap;
-    const off = s.kind === 'cutterStamp' ? M.w * M.res + 6 : 0; // set it beside the cutter
+    const off = 0; // the layout step sets it beside the cutter
     // the stamp is pressed face down, so its picture is mirrored to read the right way round on the cookie
     const mir = m => { const o = new Uint8Array(n); for (let y = 0; y < M.h; y++) for (let x = 0; x < M.w; x++) o[y * M.w + x] = m[y * M.w + (M.w - 1 - x)]; return o; };
     const geos = [extrudeMask(mir(band(n, p => sd[p] <= inner)), M, 0, s.plateH, cx + off, cy, s.detail)];
@@ -247,12 +261,142 @@ export function build(s, image) {
         stamp.computeBoundingBox();
         const b = stamp.boundingBox, r = Math.max(6, Math.min(b.max.x - b.min.x, b.max.y - b.min.y) * 0.16), gh = Math.max(10, r * 1.3);
         const grip = new THREE.CylinderGeometry(r * 0.8, r, gh, 48).rotateX(Math.PI / 2).toNonIndexed();
-        grip.translate(b.max.x + r + 6, (b.min.y + b.max.y) / 2, gh / 2);
+        grip.translate(0, 0, gh / 2);
         parts.push({ name: 'Stamp grip', geo: grip });
       }
     }
   }
-  for (const p of parts) { p.geo.computeVertexNormals(); }
+  return parts;
+}
+
+/* --- flat things: stencil, practice cookie, cake topper --- */
+function buildStencil(M, s, sd) {
+  const n = M.w * M.h, cx = -M.w * M.res / 2, cy = M.h * M.res / 2;
+  // holes: the picture's dark areas, or the whole shape when there are none
+  let holes = M.lines && M.lines.some(Boolean) ? M.lines : M.sil;
+  // the sheet: a rectangle round the outline with a margin (or the outline grown by the margin)
+  const marginPx = s.sheetMargin / M.res;
+  let x0 = M.w, x1 = 0, y0 = M.h, y1 = 0;
+  for (let p = 0; p < n; p++) if (M.sil[p]) { const x = p % M.w, y = (p / M.w) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const sheet = s.sheetShape === 'outline'
+    ? band(n, p => sd[p] <= s.sheetMargin)
+    : band(n, p => { const x = p % M.w, y = (p / M.w) | 0; return x >= x0 - marginPx && x <= x1 + marginPx && y >= y0 - marginPx && y <= y1 + marginPx; });
+  const geos = [extrudeMask(band(n, p => sheet[p] && !holes[p]), M, 0, s.sheetH, cx, cy, s.detail)];
+  // a raised rim stiffens the sheet and gives you something to hold
+  if (s.rim > 0) {
+    const inner = s.sheetShape === 'outline' ? band(n, p => sd[p] <= s.sheetMargin - s.rim) : band(n, p => { const x = p % M.w, y = (p / M.w) | 0, r = s.rim / M.res; return x >= x0 - marginPx + r && x <= x1 + marginPx - r && y >= y0 - marginPx + r && y <= y1 + marginPx - r; });
+    geos.push(extrudeMask(band(n, p => sheet[p] && !inner[p]), M, s.sheetH, s.sheetH + 1.6, cx, cy, s.detail));
+  }
+  return [{ name: 'Stencil', geo: merge(geos) }];
+}
+function buildPractice(M, s, sd) {
+  // the cookie as it comes out of the cutter: try a design out without baking
+  const n = M.w * M.h, cx = -M.w * M.res / 2, cy = M.h * M.res / 2;
+  const inner = s.bladeAt === 'out' ? 0 : s.bladeAt === 'mid' ? -s.bladeT / 2 : -s.bladeT;
+  const body = band(n, p => sd[p] <= inner);
+  const geos = [extrudeMask(body, M, 0, s.cookieH - s.cookieRecess, cx, cy, s.detail)];
+  let top = body;
+  if (M.lines) { const ld = KC.edt(M.lines, M.w, M.h); top = band(n, p => body[p] && !(ld[p] * M.res <= s.lineT / 2)); }
+  geos.push(extrudeMask(top, M, s.cookieH - s.cookieRecess, s.cookieH, cx, cy, s.detail));
+  return [{ name: 'Practice cookie', geo: merge(geos) }];
+}
+function buildTopper(M, s, sd) {
+  // the picture as a flat plaque with its lines raised, on a stick that goes into the cake
+  const n = M.w * M.h, cx = -M.w * M.res / 2, cy = M.h * M.res / 2;
+  const plate = band(n, p => sd[p] <= s.topperBorder);
+  // the stick: from inside the plaque's bottom edge, straight down
+  let ymax = 0, xs = 0, cnt = 0;
+  for (let p = 0; p < n; p++) if (plate[p]) { const y = (p / M.w) | 0; if (y > ymax) ymax = y; }
+  for (let p = 0; p < n; p++) if (plate[p] && ((p / M.w) | 0) >= ymax - 2) { xs += p % M.w; cnt++; }
+  const sx = xs / Math.max(cnt, 1), half = s.stickW / 2 / M.res, overlap = Math.min(10, s.size * 0.15) / M.res;
+  const geos = [extrudeMask(plate, M, 0, s.plateH, cx, cy, s.detail)];
+  if (M.lines) { const ld = KC.edt(M.lines, M.w, M.h); geos.push(extrudeMask(band(n, p => plate[p] && ld[p] * M.res <= s.reliefT / 2), M, s.plateH, s.plateH + s.reliefH, cx, cy, s.detail)); }
+  // stick drawn in mm below the plaque (it runs off the mask, so it's made directly)
+  const topY = cy - (ymax - overlap) * M.res, len = s.stickL + overlap * M.res, x = cx + sx * M.res;
+  const stick = new THREE.Shape([new THREE.Vector2(x - half * M.res, topY), new THREE.Vector2(x + half * M.res, topY), new THREE.Vector2(x + half * M.res * 0.35, topY - len), new THREE.Vector2(x - half * M.res * 0.35, topY - len)]);
+  geos.push(new THREE.ExtrudeGeometry(stick, { depth: s.plateH, bevelEnabled: false }).toNonIndexed());
+  return [{ name: 'Cake topper', geo: merge(geos) }];
+}
+
+/* --- several outlines: sets, multi-cutters, mirrored pairs --- */
+/** Separate shapes in the outline mask, each cropped to its own mask (same scale). */
+function splitShapes(M, minMM2 = 25) {
+  const { w, h, sil, lines, res } = M, n = w * h, lab = new Int32Array(n), comps = [];
+  for (let p0 = 0; p0 < n; p0++) {
+    if (!sil[p0] || lab[p0]) continue;
+    const id = comps.length + 1, st = [p0]; let x0 = w, x1 = 0, y0 = h, y1 = 0, c = 0;
+    lab[p0] = id;
+    while (st.length) {
+      const p = st.pop(), x = p % w, y = (p / w) | 0; c++;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) if (q >= 0 && sil[q] && !lab[q]) { lab[q] = id; st.push(q); }
+    }
+    comps.push({ id, x0, x1, y0, y1, c });
+  }
+  const pad = M.pad;
+  return comps.filter(k => k.c * res * res >= minMM2).map(k => {
+    const W = k.x1 - k.x0 + 1 + pad * 2, Hh = k.y1 - k.y0 + 1 + pad * 2, s2 = new Uint8Array(W * Hh), l2 = lines ? new Uint8Array(W * Hh) : null;
+    for (let y = k.y0; y <= k.y1; y++) for (let x = k.x0; x <= k.x1; x++) {
+      const p = x + y * w, q = (x - k.x0 + pad) + (y - k.y0 + pad) * W;
+      if (lab[p] === k.id) { s2[q] = 1; if (l2) l2[q] = lines[p]; }
+    }
+    return { sil: s2, lines: l2, w: W, h: Hh, res, pad };
+  });
+}
+/** Copies of one outline in a grid, joined by bars over the handle (a multi-cutter). */
+function tileShapes(M, nx, ny, gapMM, barW) {
+  const { w, h, sil, lines, res, pad } = M;
+  let x0 = w, x1 = 0, y0 = h, y1 = 0;
+  for (let p = 0; p < w * h; p++) if (sil[p]) { const x = p % w, y = (p / w) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1, gap = Math.round(gapMM / res);
+  const W = pad * 2 + nx * bw + (nx - 1) * gap, Hh = pad * 2 + ny * bh + (ny - 1) * gap;
+  const s2 = new Uint8Array(W * Hh), l2 = lines ? new Uint8Array(W * Hh) : null, bars = new Uint8Array(W * Hh);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const ox = pad + i * (bw + gap), oy = pad + j * (bh + gap);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const p = x + y * w; if (!sil[p]) continue; const q = (ox + x - x0) + (oy + y - y0) * W; s2[q] = 1; if (l2) l2[q] = lines[p]; }
+  }
+  // bars along every row and column of copies, through their middles
+  const half = Math.max(1, Math.round(barW / 2 / res));
+  for (let j = 0; j < ny; j++) { const yc = Math.round(pad + j * (bw * 0 + bh + gap) + bh / 2); for (let y = yc - half; y <= yc + half; y++) for (let x = pad; x < W - pad; x++) bars[x + y * W] = 1; }
+  for (let i = 0; i < nx; i++) { const xc = Math.round(pad + i * (bw + gap) + bw / 2); for (let y = pad; y < Hh - pad; y++) for (let x = xc - half; x <= xc + half; x++) bars[x + y * W] = 1; }
+  return { sil: s2, lines: l2, w: W, h: Hh, res, pad, extraHandle: nx * ny > 1 ? bars : null };
+}
+const mirrorM = M => {
+  const f = m => { if (!m) return m; const o = new Uint8Array(M.w * M.h); for (let y = 0; y < M.h; y++) for (let x = 0; x < M.w; x++) o[y * M.w + x] = m[y * M.w + (M.w - 1 - x)]; return o; };
+  return { ...M, sil: f(M.sil), lines: f(M.lines), extraHandle: f(M.extraHandle) };
+};
+/** Set the parts out in rows on the bed with a gap between them. */
+function layout(parts, gap = 6) {
+  const boxes = parts.map(p => { p.geo.computeBoundingBox(); return p.geo.boundingBox.clone(); });
+  const total = boxes.reduce((a, b) => a + (b.max.x - b.min.x + gap) * (b.max.y - b.min.y + gap), 0), rowW = Math.max(Math.sqrt(total) * 1.3, ...boxes.map(b => b.max.x - b.min.x));
+  let x = 0, y = 0, rowH = 0;
+  parts.forEach((p, i) => {
+    const b = boxes[i], bw = b.max.x - b.min.x, bh = b.max.y - b.min.y;
+    if (x > 0 && x + bw > rowW) { x = 0; y -= rowH + gap; rowH = 0; }
+    p.geo.translate(x - b.min.x, y - b.max.y, -b.min.z);
+    x += bw + gap; rowH = Math.max(rowH, bh);
+  });
+  // centre the whole layout on the origin
+  const all = new THREE.Box3(); parts.forEach(p => { p.geo.computeBoundingBox(); all.union(p.geo.boundingBox); });
+  const c = all.getCenter(new THREE.Vector3());
+  parts.forEach(p => p.geo.translate(-c.x, -c.y, 0));
+}
+
+/** Build every part. Returns [{name, geo}] laid out on the bed, in mm, standing on z = 0. */
+export function build(s, image) {
+  let M = buildMasks(s, image);
+  const multi = s.multiX * s.multiY > 1 && ['cutter', 'imprint'].includes(s.kind);
+  let outlines = s.set ? splitShapes(M) : [M];
+  if (!outlines.length) outlines = [M];
+  if (multi) outlines = outlines.map(m => tileShapes(m, s.multiX, s.multiY, s.multiGap, Math.max(3, s.baseW)));
+  const parts = [];
+  outlines.forEach((m, i) => {
+    const tag = outlines.length > 1 ? ` ${i + 1}` : '';
+    for (const p of buildOne(m, s)) if (p.geo) parts.push({ ...p, name: p.name + tag });
+    if (s.pair) for (const p of buildOne(mirrorM(m), s)) if (p.geo) parts.push({ ...p, name: p.name + tag + ' (mirrored)' });
+  });
+  layout(parts);
+  for (const p of parts) p.geo.computeVertexNormals();
   return parts;
 }
 function merge(list) {

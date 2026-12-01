@@ -22,9 +22,10 @@ export const KINDS = {
   stencil: { label: 'Stencil', hint: 'A thin sheet with the picture cut out, for dusting sugar or cocoa, or airbrushing' },
   practice: { label: 'Practice cookie', hint: 'A printed cookie, the shape your cutter makes, to try a design without baking' },
   topper: { label: 'Cake topper', hint: 'The picture as a flat plaque with raised lines, on a stick' },
+sandwich: { label: 'Sandwich cutter', hint: 'Cuts two layers of dough and seals the edge with a blunt ring inside the blade; a matching sealer stamp presses the top' },  roller: { label: 'Texture roller', hint: 'A roller that presses the picture into dough, repeated all the way round (slide it on a dowel)' },
 };
-const CUTS = ['cutter', 'imprint', 'cutterStamp'];        // things with a blade
-const STAMPS = ['stamp', 'cutterStamp'];
+const CUTS = ['cutter', 'imprint', 'cutterStamp', 'sandwich'];        // things with a blade
+const STAMPS = ['stamp', 'cutterStamp', 'sandwich'];
 export const SHAPES = { circle: 'Circle', oval: 'Oval', square: 'Square', heart: 'Heart', star: 'Star', cloud: 'Cloud' };
 // [key, label, default, type, section, show?]  type: num:min:max:step | bool | sel:a=A|b=B
 const F = [
@@ -51,12 +52,14 @@ const F = [
   ['imprintBase', 'Plate behind the lines', true, 'bool', 'Imprint', s => s.kind === 'imprint'],
   ['imprintBaseW', 'Plate around each line (mm)', 2.5, 'num:0.5:20:0.1', 'Imprint', s => s.kind === 'imprint' && s.imprintBase],
   ['bars', 'Centre bars to hold loose lines', false, 'bool', 'Imprint', s => s.kind === 'imprint'],
+['depthCurve', 'Line tip shape (depth curve)', 'flat', 'sel:flat=Flat|round=Rounded|v=Pointed', 'Imprint', s => s.kind === 'imprint'],
   // stamp
   ['gap', 'Gap to the cutter wall (mm)', 0.6, 'num:0:5:0.05', 'Stamp', s => STAMPS.includes(s.kind)],
   ['plateH', 'Stamp plate thickness (mm)', 2.4, 'num:0.8:10:0.1', 'Stamp', s => STAMPS.includes(s.kind) || s.kind === 'topper'],
   ['reliefH', 'Raised picture height (mm)', 2, 'num:0.3:10:0.1', 'Stamp', s => STAMPS.includes(s.kind) || s.kind === 'topper'],
-  ['reliefT', 'Raised line width (mm)', 1, 'num:0.4:5:0.05', 'Stamp', s => STAMPS.includes(s.kind) || s.kind === 'topper'],
+  ['reliefT', 'Raised line width (mm)', 1, 'num:0.4:5:0.05', 'Stamp', s => STAMPS.includes(s.kind) || s.kind === 'topper' || s.kind === 'roller'],
   ['grip', 'Grip on the back', true, 'bool', 'Stamp', s => STAMPS.includes(s.kind)],
+['crimpInset', 'Sealing ring inside the blade (mm)', 3, 'num:1:10:0.25', 'Sandwich', s => s.kind === 'sandwich'],  ['crimpW', 'Sealing ring width (mm)', 1.6, 'num:0.8:5:0.1', 'Sandwich', s => s.kind === 'sandwich'],  ['crimpDrop', 'Sealing ring shorter than the blade by (mm)', 2.5, 'num:0.5:8:0.1', 'Sandwich', s => s.kind === 'sandwich'],  ['sealer', 'Sealer stamp for the top', true, 'bool', 'Sandwich', s => s.kind === 'sandwich'],  ['rollerD', 'Roller diameter (mm)', 35, 'num:15:120:1', 'Texture roller', s => s.kind === 'roller'],  ['rollerL', 'Roller length (mm)', 70, 'num:20:250:1', 'Texture roller', s => s.kind === 'roller'],  ['rollerH', 'Pattern depth (mm)', 1.5, 'num:0.4:5:0.1', 'Texture roller', s => s.kind === 'roller'],  ['rollerGap', 'Space between repeats (mm)', 4, 'num:0:30:0.5', 'Texture roller', s => s.kind === 'roller'],  ['brick', 'Brick layout (every other row shifted)', true, 'bool', 'Texture roller', s => s.kind === 'roller'],  ['rollerInvert', 'Pattern sunk in (presses raised shapes)', false, 'bool', 'Texture roller', s => s.kind === 'roller'],  ['axleD', 'Hole for a dowel (mm, 0 = solid)', 9, 'num:0:40:0.5', 'Texture roller', s => s.kind === 'roller'],  ['wallText', 'Text round the handle', '', 'text', 'Text', s => CUTS.includes(s.kind)],  ['textSize', 'Text size (mm)', 3.5, 'num:1.5:15:0.1', 'Text', s => CUTS.includes(s.kind) && String(s.wallText).trim()],  ['textPos', 'Text position round the outline (%)', 0, 'num:0:100:1', 'Text', s => CUTS.includes(s.kind) && String(s.wallText).trim()],  ['plateText', 'Name plate text (Enter for a new line)', '', 'text', 'Text', s => CUTS.includes(s.kind)],  ['plateFont', 'Name plate letter size (mm)', 6, 'num:2:20:0.5', 'Text', s => CUTS.includes(s.kind) && String(s.plateText).trim()],  ['platePos', 'Name plate position round the outline (%)', 0, 'num:0:100:1', 'Text', s => CUTS.includes(s.kind) && String(s.plateText).trim()],  ['textH', 'Raised letter height (mm)', 0.8, 'num:0.3:4:0.1', 'Text', s => CUTS.includes(s.kind) && (String(s.wallText).trim() || String(s.plateText).trim())],  ['font', 'Font', 'fredoka', 'font', 'Text', s => CUTS.includes(s.kind) && (String(s.wallText).trim() || String(s.plateText).trim())],
 ['sheetH', 'Sheet thickness (mm)', 1.2, 'num:0.4:4:0.1', 'Stencil', s => s.kind === 'stencil'],  ['sheetMargin', 'Margin round the picture (mm)', 8, 'num:2:30:0.5', 'Stencil', s => s.kind === 'stencil'],  ['sheetShape', 'Sheet shape', 'rect', 'sel:rect=Rectangle|outline=Follows the outline', 'Stencil', s => s.kind === 'stencil'],  ['rim', 'Raised rim width (mm, 0 = none)', 3, 'num:0:10:0.5', 'Stencil', s => s.kind === 'stencil'],  ['cookieH', 'Cookie thickness (mm)', 6, 'num:2:15:0.1', 'Practice cookie', s => s.kind === 'practice'],  ['cookieRecess', 'Imprint depth in the cookie (mm)', 1.5, 'num:0.3:5:0.1', 'Practice cookie', s => s.kind === 'practice'],  ['topperBorder', 'Border round the picture (mm)', 2, 'num:0:10:0.5', 'Cake topper', s => s.kind === 'topper'],  ['stickW', 'Stick width (mm)', 8, 'num:3:20:0.5', 'Cake topper', s => s.kind === 'topper'],  ['stickL', 'Stick length (mm)', 45, 'num:10:120:1', 'Cake topper', s => s.kind === 'topper'],
   // picture
   ['bgTol', 'Background tolerance', 40, 'num:0:160:1', 'Picture', s => s.src === 'image'],
@@ -73,7 +76,7 @@ export const defaults = () => {
   if (mine) for (const [k] of F) if (k in mine) d[k] = mine[k];
   return d;
 };
-const SECTIONS = ['Essentials', 'Copies', 'Blade', 'Handle', 'Imprint', 'Stamp', 'Stencil', 'Practice cookie', 'Cake topper', 'Picture'];
+const SECTIONS = ['Essentials', 'Copies', 'Blade', 'Handle', 'Imprint', 'Sandwich', 'Stamp', 'Texture roller', 'Stencil', 'Practice cookie', 'Cake topper', 'Text', 'Picture'];
 
 /* =====================================================================
    Input → masks: the outline (silhouette) and the picture's dark lines
@@ -195,6 +198,7 @@ function buildOne(M, s) {
   if (s.kind === 'stencil') return buildStencil(M, s, sd);
   if (s.kind === 'practice') return buildPractice(M, s, sd);
   if (s.kind === 'topper') return buildTopper(M, s, sd);
+  if (s.kind === 'roller') return buildRoller(M, s);
   const cx = -M.w * M.res / 2, cy = M.h * M.res / 2; // centre the part on the origin
   const parts = [];
   const t = s.bladeT;
@@ -228,7 +232,17 @@ function buildOne(M, s) {
       const lt = s.lineT, lineDist = KC.edt(M.lines, M.w, M.h);
       const lineM = band(n, p => lineDist[p] * M.res <= lt / 2 && sd[p] < wi - 0.2);
       const imprintTop = Math.max(s.baseH + 0.6, s.bladeH - s.imprintD);
-      cutterGeos.push(extrudeMask(lineM, M, s.baseH, imprintTop, cx, cy, s.detail));
+      if (s.depthCurve === 'flat') cutterGeos.push(extrudeMask(lineM, M, s.baseH, imprintTop, cx, cy, s.detail));
+      else {
+        // a depth curve: the line's tip is rounded (or pointed), so it presses a soft groove instead of a sharp step
+        const curveH = Math.min(Math.max(lt * (s.depthCurve === 'v' ? 1 : 0.6), 0.6), imprintTop - s.baseH - 0.2);
+        const flatTop = imprintTop - curveH, steps = Math.max(3, Math.round(curveH / 0.2));
+        cutterGeos.push(extrudeMask(lineM, M, s.baseH, flatTop, cx, cy, s.detail));
+        for (let i = 0; i < steps; i++) {
+          const t = (i + 1) / steps, half = lt / 2 * (s.depthCurve === 'v' ? 1 - t * 0.85 : Math.sqrt(Math.max(0.02, 1 - t * t)));
+          cutterGeos.push(extrudeMask(band(n, p => lineDist[p] * M.res <= half && sd[p] < wi - 0.2), M, flatTop + curveH * i / steps, flatTop + curveH * (i + 1) / steps, cx, cy, s.detail));
+        }
+      }
       if (s.imprintBase) {
         const plateDist = KC.edt(lineM, M.w, M.h);
         cutterGeos.push(extrudeMask(band(n, p => plateDist[p] * M.res <= s.imprintBaseW && sd[p] <= wo), M, 0, s.baseH, cx, cy, s.detail));
@@ -239,12 +253,23 @@ function buildOne(M, s) {
         cutterGeos.push(extrudeMask(band(n, p => { const x = p % M.w, y = (p / M.w) | 0; return sd[p] <= wo && (Math.abs(x - mx) <= bw / 2 || Math.abs(y - my) <= bw / 2); }), M, 0, s.baseH, cx, cy, s.detail));
       }
     }
+    if (s.kind === 'sandwich') {
+      // the sealing ring: a blunt wall a little inside the blade and a little shorter, so it presses the two
+      // layers together all the way round instead of cutting them
+      const a = wi - s.crimpInset - s.crimpW, b = wi - s.crimpInset;
+      cutterGeos.push(extrudeMask(band(n, p => sd[p] >= a && sd[p] <= b), M, s.baseH, s.bladeH - s.crimpDrop, cx, cy, s.detail));
+      // tie the ring to the handle with a plate between them
+      cutterGeos.push(extrudeMask(band(n, p => sd[p] >= a && sd[p] <= wo), M, 0, s.baseH, cx, cy, s.detail));
+    }
+    const deco = decorations(M, s, sd, wo);
+    if (deco.plate) cutterGeos.push(extrudeMask(deco.plate, M, 0, s.baseH, cx, cy, s.detail));
+    if (deco.text) cutterGeos.push(extrudeMask(deco.text, M, s.baseH, s.baseH + s.textH, cx, cy, Math.min(s.detail, 0.2)));
     const g = merge(cutterGeos);
     if (g) parts.push({ name: KINDS[s.kind === 'cutterStamp' ? 'cutter' : s.kind].label, geo: g });
   }
-  if (s.kind === 'stamp' || s.kind === 'cutterStamp') {
+  if (STAMPS.includes(s.kind) && (s.kind !== 'sandwich' || s.sealer)) {
     // the stamp fits inside the cutter's wall with a gap; for a lone stamp it follows the outline itself
-    const inner = s.kind === 'stamp' ? -s.gap : wi - s.gap;
+    const inner = s.kind === 'stamp' ? -s.gap : s.kind === 'sandwich' ? wi - s.crimpInset - s.crimpW - s.gap : wi - s.gap;
     const off = 0; // the layout step sets it beside the cutter
     // the stamp is pressed face down, so its picture is mirrored to read the right way round on the cookie
     const mir = m => { const o = new Uint8Array(n); for (let y = 0; y < M.h; y++) for (let x = 0; x < M.w; x++) o[y * M.w + x] = m[y * M.w + (M.w - 1 - x)]; return o; };
@@ -267,6 +292,140 @@ function buildOne(M, s) {
     }
   }
   return parts;
+}
+
+/* --- text: a name plate on the handle, and words running round the handle --- */
+export const FONTS = { fredoka: 'Fredoka', anton: 'Anton', 'bebas-neue': 'Bebas Neue', bungee: 'Bungee', 'luckiest-guy': 'Luckiest Guy', righteous: 'Righteous', orbitron: 'Orbitron', 'black-ops-one': 'Black Ops One', 'roboto-slab': 'Roboto Slab', 'permanent-marker': 'Permanent Marker', caveat: 'Caveat', pacifico: 'Pacifico', lobster: 'Lobster', 'press-start-2p': 'Press Start 2P' };
+const fontLoads = {};
+export function ensureFont(key) {
+  if (!FONTS[key]) key = 'fredoka';
+  return fontLoads[key] ||= (async () => { const f = new FontFace('ck-' + key, `url(vendor/textfonts/${key}.woff)`); await f.load(); document.fonts.add(f); })().catch(() => { });
+}
+const fontCss = (s, px) => `${px}px "ck-${FONTS[s.font] ? s.font : 'fredoka'}", sans-serif`;
+const canvasMask = (M, draw) => {
+  const c = document.createElement('canvas'); c.width = M.w; c.height = M.h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#000'; draw(g);
+  const d = g.getImageData(0, 0, M.w, M.h).data, m = new Uint8Array(M.w * M.h);
+  let any = false; for (let p = 0; p < m.length; p++) if (d[p * 4 + 3] > 110) { m[p] = 1; any = true; }
+  return any ? m : null;
+};
+/** The outline as a smooth loop of pixel points, walking left to right along the bottom. */
+function outlinePath(M) {
+  const loops = KC.traceMask(M.sil, M.w, M.h); if (!loops.length) return null;
+  const loop = loops.reduce((a, b) => (b.length > a.length ? b : a));
+  let p = KC.smoothLoop(KC.densify(KC.simplify(KC.midsClosed(loop), 1), 4, true), 2);
+  let bot = 0; p.forEach((q, i) => { if (q[1] > p[bot][1]) bot = i; });
+  p = [...p.slice(bot), ...p.slice(0, bot)];
+  if (p[1][0] < p[0][0]) p = [p[0], ...p.slice(1).reverse()];
+  return p;
+}
+function decorations(M, s, sd, wo) {
+  const out = { plate: null, text: null }, res = M.res, flange = s.fondant ? Math.min(s.baseW, 1.5) : s.baseW;
+  const onHandle = m => { if (m) for (let p = 0; p < m.length; p++) if (sd[p] < wo - s.bladeT - 0.2 || sd[p] > wo + flange) m[p] = 0; return m; };
+  if (String(s.wallText || '').trim()) {
+    // letters standing on the handle, following the outline round from where you choose
+    const path = outlinePath(M);
+    if (path) {
+      const off = (wo + flange / 2) / res, n = path.length;
+      const pts = path.map((q, i) => {
+        const a = path[(i - 1 + n) % n], b = path[(i + 1) % n], tx = b[0] - a[0], ty = b[1] - a[1], l = Math.hypot(tx, ty) || 1;
+        let nx = ty / l, ny = -tx / l;
+        const probe = Math.round(q[0] + nx * 3) + Math.round(q[1] + ny * 3) * M.w;
+        if (M.sil[probe]) { nx = -nx; ny = -ny; }
+        return [q[0] + nx * off, q[1] + ny * off];
+      });
+      const cum = [0]; for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot(pts[i % n][0] - pts[i - 1][0], pts[i % n][1] - pts[i - 1][1]));
+      const total = cum[n], at = L => { L = ((L % total) + total) % total; let i = 1; while (cum[i] < L) i++; const a = pts[i - 1], b = pts[i % n], f = (L - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); return [[a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], Math.atan2(b[1] - a[1], b[0] - a[0])]; };
+      const px = Math.min(s.textSize, flange * 0.95) / res;
+      out.text = onHandle(canvasMask(M, g => {
+        g.font = fontCss(s, px); g.textBaseline = 'middle';
+        const chars = [...String(s.wallText)], widths = chars.map(c => g.measureText(c).width), gap = px * 0.08;
+        const len = widths.reduce((a, b) => a + b + gap, 0);
+        let L = total * (s.textPos / 100) - len / 2;
+        chars.forEach((c, i) => {
+          const [q, ang] = at(L + widths[i] / 2);
+          g.save(); g.translate(q[0], q[1]); g.rotate(ang); g.fillText(c, -widths[i] / 2, 0); g.restore();
+          L += widths[i] + gap;
+        });
+      }));
+    }
+  }
+  if (String(s.plateText || '').trim()) {
+    // a plate sticking out from the handle with the words raised on it
+    let cxp = 0, cyp = 0, cnt = 0;
+    for (let p = 0; p < M.sil.length; p++) if (M.sil[p]) { cxp += p % M.w; cyp += (p / M.w) | 0; cnt++; }
+    cxp /= cnt; cyp /= cnt;
+    const th = Math.PI / 2 + s.platePos / 100 * Math.PI * 2, dx = Math.cos(th), dy = Math.sin(th);
+    let r = 0; for (let k = 0; k < Math.max(M.w, M.h); k++) { const x = Math.round(cxp + dx * k), y = Math.round(cyp + dy * k); if (x < 0 || y < 0 || x >= M.w || y >= M.h) break; if (M.sil[x + y * M.w]) r = k; }
+    const px = s.plateFont / res, padH = 2 / res, padV = 1.4 / res;
+    const lines = String(s.plateText).split('\n').slice(0, 3);
+    let plateMask = null, textMask = null;
+    const draw = (g, what) => {
+      g.font = fontCss(s, px);
+      const tw = Math.max(...lines.map(l => g.measureText(l).width)), ph = lines.length * px * 1.15 + padV * 2, pw = tw + padH * 2;
+      const dist = r + (wo + flange) / res + ph / 2 - Math.min(flange, 2) / res; // overlap the handle a little so it holds
+      let rot = th - Math.PI / 2; while (rot > Math.PI) rot -= 2 * Math.PI; while (rot < -Math.PI) rot += 2 * Math.PI;
+      if (Math.abs(rot) > Math.PI / 2) rot += Math.PI; // keep the words the right way up
+      g.translate(cxp + dx * dist, cyp + dy * dist); g.rotate(rot);
+      if (what === 'plate') { const rr = Math.min(ph / 2, 1.5 / res); g.beginPath(); g.roundRect(-pw / 2, -ph / 2, pw, ph, rr); g.fill(); }
+      else { g.textAlign = 'center'; g.textBaseline = 'middle'; lines.forEach((l, i) => g.fillText(l, 0, (i - (lines.length - 1) / 2) * px * 1.15)); }
+    };
+    plateMask = canvasMask(M, g => draw(g, 'plate'));
+    textMask = canvasMask(M, g => draw(g, 'text'));
+    if (plateMask) out.plate = plateMask;
+    if (textMask) out.text = out.text ? out.text.map((v, i) => v | textMask[i]) : textMask;
+  }
+  return out;
+}
+
+/* --- texture roller: the picture repeated round a cylinder (a height map) --- */
+function buildRoller(M, s) {
+  // the pattern: the picture's lines (thickened), or its whole shape when it has none
+  let P = M.sil;
+  if (M.lines && M.lines.some(Boolean)) { const ld = KC.edt(M.lines, M.w, M.h); P = band(M.w * M.h, p => ld[p] * M.res <= s.reliefT / 2); }
+  let x0 = M.w, x1 = 0, y0 = M.h, y1 = 0;
+  for (let p = 0; p < P.length; p++) if (P[p]) { const x = p % M.w, y = (p / M.w) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  if (x1 < x0) throw new Error('the picture has nothing to put on the roller');
+  const res = M.res, tw = (x1 - x0 + 1) * res, th = (y1 - y0 + 1) * res;
+  const R = s.rollerD / 2, C = 2 * Math.PI * R, Lr = s.rollerL;
+  const around = Math.max(1, Math.floor(C / (tw + s.rollerGap))), cellW = C / around, cellH = th + s.rollerGap;
+  const rows = Math.max(1, Math.floor((Lr + s.rollerGap) / cellH)), v0 = (Lr - rows * cellH + s.rollerGap) / 2;
+  const Na = Math.min(1800, Math.ceil(C / 0.22)), Nl = Math.min(1400, Math.ceil(Lr / 0.22) + 1);
+  const H = s.rollerH, rIn = s.axleD > 0 ? Math.min(s.axleD / 2, R - 2) : 0;
+  const heightAt = (u, v) => {
+    const row = Math.floor((v - v0) / cellH); if (row < 0 || row >= rows) return 0;
+    const ly = v - v0 - row * cellH; if (ly > th) return 0;
+    let uu = u + (s.brick && row % 2 ? cellW / 2 : 0); uu = ((uu % cellW) + cellW) % cellW;
+    const lx = uu - (cellW - tw) / 2; if (lx < 0 || lx > tw) return 0;
+    // mirrored like a stamp, so the dough shows the picture the right way round
+    const px = x0 + Math.min(x1 - x0, Math.floor((tw - lx) / res)), py = y0 + Math.min(y1 - y0, Math.floor((th - ly) / res));
+    return P[px + py * M.w] ? 1 : 0;
+  };
+  const outer = new Float32Array(Na * Nl * 3);
+  for (let j = 0; j < Nl; j++) {
+    const v = j / (Nl - 1) * Lr;
+    for (let i = 0; i < Na; i++) {
+      const a = i / Na * Math.PI * 2, h = heightAt(i / Na * C, v);
+      const r = s.rollerInvert ? R + H * (1 - h) : R + H * h;
+      outer.set([r * Math.cos(a), r * Math.sin(a), v], (j * Na + i) * 3);
+    }
+  }
+  const tris = [], O = (i, j) => (j * Na + (i % Na)) * 3, push = (...ps) => { for (const p of ps) tris.push(p[0], p[1], p[2]); };
+  const ov = (i, j) => { const k = O(i, j); return [outer[k], outer[k + 1], outer[k + 2]]; };
+  const ring = (r, z, i) => { const a = (i % Na) / Na * Math.PI * 2; return [r * Math.cos(a), r * Math.sin(a), z]; };
+  for (let j = 0; j < Nl - 1; j++) for (let i = 0; i < Na; i++) push(ov(i, j), ov(i + 1, j), ov(i + 1, j + 1), ov(i, j), ov(i + 1, j + 1), ov(i, j + 1));
+  for (let i = 0; i < Na; i++) {
+    if (rIn > 0) {
+      push(ov(i, 0), ring(rIn, 0, i), ov(i + 1, 0), ov(i + 1, 0), ring(rIn, 0, i), ring(rIn, 0, i + 1));                       // bottom ring
+      push(ov(i + 1, Nl - 1), ring(rIn, Lr, i), ov(i, Nl - 1), ring(rIn, Lr, i + 1), ring(rIn, Lr, i), ov(i + 1, Nl - 1)); // top ring
+      push(ring(rIn, 0, i + 1), ring(rIn, 0, i), ring(rIn, Lr, i), ring(rIn, 0, i + 1), ring(rIn, Lr, i), ring(rIn, Lr, i + 1)); // the hole
+    } else {
+      push(ov(i, 0), [0, 0, 0], ov(i + 1, 0));
+      push(ov(i + 1, Nl - 1), [0, 0, Lr], ov(i, Nl - 1));
+    }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tris), 3));
+  return [{ name: 'Texture roller', geo: g }];
 }
 
 /* --- flat things: stencil, practice cookie, cake topper --- */
@@ -441,7 +600,8 @@ function rebuild(now) {
   timer = setTimeout(() => {
     const t0 = performance.now();
     setStatus('Working…');
-    setTimeout(() => { // a moment for "Working…" to show (not requestAnimationFrame: it stalls in background tabs)
+    setTimeout(async () => { // a moment for "Working…" to show (not requestAnimationFrame: it stalls in background tabs)
+      if (String(s.wallText || "").trim() || String(s.plateText || "").trim()) await ensureFont(s.font);
       try {
         parts = build(s, image);
         showParts();
@@ -466,9 +626,10 @@ function renderPanel() {
       ${myDefaults() ? `<button type="button" class="hib small" data-ckact="factory" title="Forget your default and use the built-in settings">Use built-in settings</button>` : ''}</div>`;
   $$('[data-k]', box).forEach(el => {
     const k = el.dataset.k;
-    const set = () => { s[k] = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : +el.value; const out = el.parentElement.querySelector('output'); if (out) out.textContent = el.value; };
-    el.addEventListener('input', () => { set(); if (el.type === 'range') changed(); });
-    el.addEventListener('change', () => { set(); changed(true); if (el.type !== 'range') renderPanel(); });
+    const set = () => { s[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value; const out = el.parentElement.querySelector('output'); if (out) out.textContent = el.value; };
+    el.addEventListener('input', () => { set(); if (el.type === 'range' || el.tagName === 'TEXTAREA') changed(); });
+    el.addEventListener('change', () => { set(); changed(true); if (el.type !== 'range' && el.tagName !== 'TEXTAREA') renderPanel(); });
+    if (el.tagName === 'TEXTAREA') el.addEventListener('blur', () => renderPanel()); // shows the size boxes once there is text
     el.addEventListener('keydown', e => e.stopPropagation());
   });
   $$('[data-ckact]', box).forEach(b => b.addEventListener('click', () => {
@@ -491,6 +652,8 @@ function field([k, label, def, type]) {
   const v = s[k] ?? def;
   if (type === 'bool') return `<label class="ckf chk"><input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}><span>${label}</span></label>`;
   if (type.startsWith('sel:')) return `<label class="ckf"><span>${label}</span><select data-k="${k}">${type.slice(4).split('|').map(o => { const [a, b] = o.split('='); return `<option value="${a}" ${a === v ? 'selected' : ''}>${esc(b)}</option>`; }).join('')}</select></label>`;
+  if (type === 'font') return `<label class="ckf"><span>${label}</span><select data-k="${k}">${Object.entries(FONTS).map(([a, b]) => `<option value="${a}" ${a === v ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>`;
+  if (type === 'text') return `<label class="ckf"><span>${label}</span><textarea data-k="${k}" rows="1" spellcheck="false" placeholder="(none)">${esc(v)}</textarea></label>`;
   const [, min, max, step] = type.split(':');
   return `<label class="ckf"><span>${label} <output>${v}</output></span><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${v}"></label>`;
 }

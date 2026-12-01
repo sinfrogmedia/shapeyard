@@ -600,3 +600,4 @@ body.cookiemode .tbstrip, body.cookiemode #topbar [data-cmd="undo"], body.cookie
 body.mobile #cookiePane { position: fixed; inset: calc(var(--top-h, 56px) + var(--safe-t, 0px)) 0 0 0; z-index: 40; grid-template-columns: 1fr; grid-template-rows: 50vh auto; overflow: auto; }
 body.mobile .cookieside { order: 2; }
 .ckdefaults { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; padding-top: 8px; border-top: 2px solid var(--border); }
+.ckf textarea { background: var(--panel2); color: var(--text); border: 2px solid var(--border); border-radius: 8px; padding: 5px 6px; font: inherit; resize: vertical; min-height: 30px; }

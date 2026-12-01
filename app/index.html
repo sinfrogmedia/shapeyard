@@ -30,7 +30,7 @@
     <div class="brand"><span class="mark"><svg viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12v9M20 7.5 12 12 4 7.5"/></svg></span><span class="brand-name">Shapeyard</span></div>
     <button class="tb icon" data-cmd="designs" data-icon="folder" title="Your designs"></button>
     <input id="projectName" spellcheck="false" title="Design name">
-    <div class="modeswitch" id="modeSwitch" title="Switch between the shapes designer and the CAD designer (SolidCraft)"><button type="button" data-mode="shapes" class="on">Shapes</button><button type="button" data-mode="cad">CAD</button></div>
+    <div class="modeswitch" id="modeSwitch" title="Switch between the shapes designer, the CAD designer (SolidCraft) and the cookie cutter maker"><button type="button" data-mode="shapes" class="on">Shapes</button><button type="button" data-mode="cad">CAD</button><button type="button" data-mode="cookie">Cookie</button></div>
     <!-- CAD mode only -->
     <button type="button" class="btn accent small cadonly" id="cadSend" title="Put the solids from CAD into the shapes designer">Send to Shapes</button>
     <span id="cadStatus" class="muted small cadonly"></span>
@@ -128,6 +128,16 @@
   <section id="cadPane" hidden>
     <div class="cadhost"></div>
     <span class="cadcredit small">CAD by <a href="https://github.com/tangency-labs/solidcraft" target="_blank" rel="noopener">SolidCraft</a> · <a href="licenses/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener" title="MIT / Apache-2.0 licences and notices">licences</a></span>
+  </section>
+  <section id="cookiePane" hidden>
+    <aside class="cookieside"><h3>Cookie cutter</h3><div id="cookieSettings"></div></aside>
+    <div class="cookiemain">
+      <div class="cookietop"><button type="button" class="btn accent small" id="cookieUpload">Upload a picture</button><input type="file" id="cookieFile" accept="image/*" hidden>
+        <span class="muted small">or start from</span><div id="cookieShapes"></div></div>
+      <div id="cookieView"><canvas id="cookieCanvas"></canvas><button type="button" class="btn small" id="cookieFit">Fit</button>
+        <div class="cookiehint muted small">Drop or paste a picture here. Dark lines become imprints; the outline becomes the cutter.</div></div>
+      <div class="cookiebottom"><span id="cookieStatus" class="muted small"></span><button type="button" class="btn small" id="cookieSend" title="Put the parts into the shapes designer">Send to Shapes</button><button type="button" class="btn accent small" id="cookieStl">Download STL</button></div>
+    </div>
   </section>
 
   <aside id="palette" class="sheet">

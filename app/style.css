@@ -571,3 +571,31 @@ body.cadmode .cadonly { display: inline-flex !important; align-items: center; }
 .cadcredit a { pointer-events: auto; }
 .cadcredit a { color: var(--muted); }
 body.mobile .cadcredit { display: none !important; }
+
+/* ---- Cookie mode ---- */
+body.cookiemode .tbstrip, body.cookiemode #topbar [data-cmd="undo"], body.cookiemode #topbar [data-cmd="redo"] { display: none !important; }
+#cookiePane { grid-row: 2 / 4; grid-column: 1 / -1; z-index: 20; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 6px; padding: 6px; background: var(--bg); min-height: 0; }
+#cookiePane[hidden] { display: none; }
+.cookieside { background: var(--panel); border: 2px solid var(--border); border-radius: 12px; padding: 10px 12px; overflow: auto; min-height: 0; }
+.cookieside h3 { margin: 0 0 8px; }
+.cksec { border-top: 2px solid var(--border); padding: 6px 0; }
+.cksec summary { cursor: pointer; font-weight: 700; padding: 4px 0; }
+.ckf { display: flex; flex-direction: column; gap: 3px; margin: 7px 0; font-size: 12.5px; color: var(--muted); }
+.ckf span { display: flex; justify-content: space-between; gap: 6px; }
+.ckf output { color: var(--text); font-weight: 600; }
+.ckf select { background: var(--panel2); color: var(--text); border: 2px solid var(--border); border-radius: 8px; padding: 5px 6px; font: inherit; }
+.ckf input[type=range] { width: 100%; accent-color: var(--accent); }
+.ckf.chk { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+.cookiemain { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; }
+.cookietop, .cookiebottom { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; background: var(--panel); border: 2px solid var(--border); border-radius: 12px; padding: 6px 10px; }
+.cookiebottom #cookieStatus { margin-right: auto; }
+#cookieStatus.bad { color: var(--warn); }
+#cookieShapes { display: flex; gap: 4px; flex-wrap: wrap; }
+#cookieShapes .btn.on { background: var(--accent); color: #fff; }
+#cookieView { position: relative; flex: 1; min-height: 0; border-radius: 12px; overflow: hidden; background: #1d3961; }
+#cookieView.drag { outline: 3px dashed var(--gold); outline-offset: -6px; }
+#cookieCanvas { display: block; width: 100%; height: 100%; touch-action: none; }
+#cookieFit { position: absolute; top: 8px; left: 8px; }
+.cookiehint { position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; pointer-events: none; }
+body.mobile #cookiePane { position: fixed; inset: calc(var(--top-h, 56px) + var(--safe-t, 0px)) 0 0 0; z-index: 40; grid-template-columns: 1fr; grid-template-rows: 50vh auto; overflow: auto; }
+body.mobile .cookieside { order: 2; }

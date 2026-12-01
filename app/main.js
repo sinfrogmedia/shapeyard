@@ -17,6 +17,7 @@ import * as KC from './keychain.js?v=__BUILD__';
 import * as LID from './lid.js?v=__BUILD__';
 import { repairMesh } from './repair.js?v=__BUILD__';
 import { SHAPEYARD_THEME } from './cadtheme.js?v=__BUILD__';
+import * as CK from './cookie.js?v=__BUILD__';
 import * as PM from './param.js?v=__BUILD__';
 
 /* =====================================================================
@@ -3289,7 +3290,7 @@ function serialize() {
   const walk = list => list.forEach(o => { if (o.params?.blob) used.add(o.params.blob); if (o.children) walk(o.children); });
   walk(state.objects);
   const blobs = {}; used.forEach(id => { if (state.blobs[id]) blobs[id] = state.blobs[id]; });
-  return { format: 'shapeyard', version: 1, id: state.id, name: state.name, objects: state.objects, blobs, settings: state.settings, workplane: state.workplane || null, cad: state.cad || null };
+  return { format: 'shapeyard', version: 1, id: state.id, name: state.name, objects: state.objects, blobs, settings: state.settings, workplane: state.workplane || null, cad: state.cad || null, cookie: CK.getDoc() };
 }
 function saveFile() {
   download(JSON.stringify(serialize()), slug(state.name) + '.shapeyard.json', 'application/json');
@@ -3562,7 +3563,7 @@ function saveNow() {
   if (!serverMode) { saveLocal(); return Promise.resolve(); }
   if (!account) return Promise.resolve();
   // an empty new design doesn't use one of your slots until you put something in it
-  if (!onServer.has(state.id) && !state.objects.length && !state.cad) { setSaveState('Not saved yet'); return Promise.resolve(); }
+  if (!onServer.has(state.id) && !state.objects.length && !state.cad && !CK.getDoc()) { setSaveState('Not saved yet'); return Promise.resolve(); }
   if (saving) { saveAgain = true; return saving; }
   const id = state.id;
   const body = { name: state.name, count: state.objects.length, thumb: captureThumb(), data: serialize() };
@@ -3587,6 +3588,7 @@ function loadDesignData(data) {
   state.blobs = { ...(data.blobs || {}) };
   state.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
   state.cad = typeof data.cad === 'string' ? data.cad : null;
+  CK.setDoc(data.cookie || null);
   cadDesignChanged();
   blobArrays.clear();
   selection.clear();
@@ -5133,6 +5135,7 @@ window.addEventListener('keydown', e => {
   if (!$('#ctxMenu').classList.contains('hidden') && e.key === 'Escape') return closeMenus();
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   if (!$('#modal').classList.contains('hidden')) { if (e.key === 'Escape') closeModal(); return; }
+  if (document.body.classList.contains('cookiemode')) { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow(); } return; }
   if (document.body.classList.contains('cadmode')) { // CAD mode: SolidCraft has its own keys; only Ctrl+S saves here
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); pullCad().finally(() => saveNow()); }
     return;
@@ -5386,19 +5389,42 @@ async function cadToShapes() {
   toast(`${added.length} part${added.length > 1 ? 's' : ''} added from CAD`);
 }
 
-function setWorkspace(mode) {
-  const cad = mode === 'cad';
+/* --- Shapes | CAD | Cookie: three workspaces, each with its own address (/, /cad, /cookie) --- */
+const WORKSPACE_PATH = { shapes: '/', cad: '/cad', cookie: '/cookie' };
+let workspace = 'shapes';
+function setWorkspace(mode, { push = true } = {}) {
+  if (!WORKSPACE_PATH[mode]) mode = 'shapes';
+  const was = workspace; workspace = mode;
+  const cad = mode === 'cad', cookie = mode === 'cookie';
   document.body.classList.toggle('cadmode', cad);
+  document.body.classList.toggle('cookiemode', cookie);
   $('#cadPane').hidden = !cad;
   $$('#modeSwitch [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  if (push && location.pathname !== WORKSPACE_PATH[mode]) window.history.pushState({ workspace: mode }, '', WORKSPACE_PATH[mode] + location.search + location.hash);
   clearInterval(cadTimer);
+  if (was === 'cad' && !cad) pullCad();
   if (cad) {
     closeMenus(); setTool('select');
     ensureCad().then(() => cadFrame?.focus()).catch(() => { });
     cadTimer = setInterval(pullCad, 2500);
-  } else { pullCad(); invalidate(); }
+  }
+  if (cookie) { closeMenus(); setTool('select'); CK.show(); } else CK.hide();
+  if (mode === 'shapes') invalidate();
 }
+CK.init({
+  toast,
+  name: () => state.name,
+  onChange: () => scheduleSave(),
+  sendToShapes: list => {
+    const added = list.map(p => addImported(p.geo, p.name, { batch: true, name: p.name })).filter(Boolean);
+    if (!added.length) return;
+    setWorkspace('shapes'); setSelection(added.map(o => o.id)); apply();
+    toast(`${added.length} part${added.length > 1 ? 's' : ''} added from Cookie`);
+  },
+});
 $$('#modeSwitch [data-mode]').forEach(b => b.addEventListener('click', () => setWorkspace(b.dataset.mode)));
+window.addEventListener('popstate', () => setWorkspace(Object.keys(WORKSPACE_PATH).find(k => WORKSPACE_PATH[k] === location.pathname) || 'shapes', { push: false }));
+{ const start = Object.keys(WORKSPACE_PATH).find(k => k !== 'shapes' && WORKSPACE_PATH[k] === location.pathname); if (start) setWorkspace(start, { push: false }); }
 $('#cadSend').addEventListener('click', () => cadToShapes().catch(e => toast(e.message, 'error')));
 window.addEventListener('pagehide', () => { pullCad(); });
 

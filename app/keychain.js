@@ -761,4 +761,4 @@ export function previewOutline(a, opts) {
   };
 }
 // outline helpers shared with lid.js (Make lid)
-export { edt, simplify, smoothLoop, densify, midsClosed, inside };
+export { edt, simplify, smoothLoop, densify, midsClosed, inside, loopsToShapes, polysToShapes };

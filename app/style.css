@@ -514,3 +514,28 @@ body.placing #viewport canvas { cursor: copy; }
 .kc-range input { width: 100%; accent-color: var(--accent); }
 .kc-check { display: inline-flex; align-items: center; gap: 6px; margin: 2px 12px 8px 0; cursor: pointer; }
 .kc-check input { accent-color: var(--accent); }
+/* parametric parts */
+.dialog-card.wide { width: min(760px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
+.dialog-card.wide .dlg-body { overflow: auto; min-height: 0; padding-right: 4px; }
+.pedit { display: grid; gap: 8px; }
+.pedit .ph { margin: 6px 0 0; }
+.psizes { display: grid; gap: 6px; }
+.psize { display: grid; grid-template-columns: minmax(48px, auto) 1fr auto; gap: 8px; align-items: center; }
+.psize span { font-weight: 600; font-family: ui-monospace, monospace; }
+.psize em { font-style: normal; opacity: .7; font-size: 12px; }
+.psize.bad input, .pstep.bad > summary { outline: 1px solid #e5533d; }
+.perr { color: #ff8a78; margin: 4px 0; }
+.prow { display: grid; grid-template-columns: 110px auto 1fr minmax(60px, auto) auto; gap: 6px; align-items: center; }
+.prow em { font-style: normal; font-size: 12px; }
+.prow .pname, .prow .pexpr, .pf input, .sname { font-family: ui-monospace, monospace; }
+.psteps { display: grid; gap: 6px; }
+.pstep { border: 1px solid rgba(255,255,255,.14); border-left: 4px solid #6fcf6f; border-radius: 8px; padding: 6px 8px; }
+.pstep.cut { border-left-color: #e5533d; }
+.pstep.intersect { border-left-color: #3d8bfd; }
+.pstep > summary { display: flex; gap: 6px; align-items: center; cursor: pointer; list-style: none; }
+.pstep > summary .sname { flex: 1; min-width: 60px; }
+.pstep .sbtns { display: flex; gap: 2px; }
+.pfields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 10px; margin-top: 6px; }
+.pf { display: grid; gap: 2px; font-size: 12px; }
+.pf.wide { grid-column: 1 / -1; }
+@media (max-width: 520px) { .prow { grid-template-columns: 80px auto 1fr auto; } .prow em { grid-column: 1 / -1; } }

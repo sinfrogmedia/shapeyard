@@ -16,6 +16,7 @@ import * as G from './geo.js?v=__BUILD__'; // build stamp: browsers fetch new fi
 import * as KC from './keychain.js?v=__BUILD__';
 import * as LID from './lid.js?v=__BUILD__';
 import { repairMesh } from './repair.js?v=__BUILD__';
+import * as PM from './param.js?v=__BUILD__';
 
 /* =====================================================================
    Helpers
@@ -646,6 +647,14 @@ const SHAPES = {
     params: { units: { label: 'Scales', type: 'select', value: 'both', options: [{ value: 'both', label: 'mm and inches' }, { value: 'mm', label: 'mm only' }, { value: 'in', label: 'Inches only' }] } },
     build: (p, d) => G.rulerBody(p, d),
   },
+  param: { // a parametric part: named sizes and a list of steps (param.js); built at real size
+    label: 'Parametric part', color: '#2fb5b0', dims: [20, 20, 20], params: {}, natural: 'all', hidden: true,
+    build: p => {
+      const r = PM.buildRecipe(p.recipe);
+      paramResults.set(JSON.stringify(p.recipe), r);
+      return r.geometry ? r.geometry.clone() : new THREE.BoxGeometry(1, 1, 1);
+    },
+  },
   mesh: {    label: 'Imported', color: '#3d8bfd', dims: [20, 20, 20], params: {}, hidden: true,
     build: p => {
       const arr = blobArray(p.blob);
@@ -764,6 +773,7 @@ function fitTo(g, d) {
 }
 
 const geoCache = new Map();
+const paramResults = new Map(); // recipe JSON -> last build (sizes and errors) for the inspector
 const rawGroupCache = new Map();
 const volCache = new WeakMap();
 const blobArrays = new Map();
@@ -3849,6 +3859,175 @@ $('#adminModal').addEventListener('pointerdown', e => { if (e.target.id === 'adm
    is built from them (base that follows the outline, each colour raised as its own part, ring hole).
    The picture is processed here in the browser and never uploaded. Logic lives in keychain.js.
    ===================================================================== */
+/* --- parametric parts (param.js): sizes in the inspector, steps in the editor --- */
+function paramResult(o) {
+  const k = JSON.stringify(o.params?.recipe);
+  if (!paramResults.has(k)) getGeometry(o);
+  return paramResults.get(k) || { values: {}, paramErrors: {}, stepErrors: {} };
+}
+function paramInspectorHTML(o) {
+  const rec = o.params?.recipe || { params: [], steps: [] }, r = paramResult(o);
+  const rows = rec.params.map((p, i) => {
+    const err = r.paramErrors[p.name], val = r.values[p.name];
+    return `<label class="psize ${err ? 'bad' : ''}" title="${esc(err || '')}"><span>${esc(p.name)}</span><input type="text" data-psize="${i}" value="${esc(p.expr)}" spellcheck="false">
+      <em>${err ? '!' : (String(p.expr).trim() === String(fmt(val)) ? '' : '= ' + fmt(val))}</em></label>`;
+  }).join('');
+  const nErr = Object.keys(r.stepErrors).length;
+  return `<h4>Sizes <span class="muted small">type a number or a formula</span></h4>
+    <div class="psizes">${rows || '<p class="muted small">No sizes yet.</p>'}</div>
+    ${nErr ? `<p class="perr small">${nErr} step${nErr > 1 ? 's have' : ' has'} a problem. Open the steps to see.</p>` : ''}
+    <div class="actions" style="margin-top:6px"><button class="btn accent" data-cmd="editParam">Edit sizes and steps…</button></div>`;
+}
+function bindParamInspector(el, cur) {
+  $$('[data-psize]', el).forEach(inp => {
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') inp.blur(); });
+    inp.addEventListener('change', () => {
+      const x = cur(); if (!x || x.locked) return;
+      const rec = deepClone(x.params.recipe);
+      rec.params[+inp.dataset.psize].expr = inp.value.trim();
+      x.params = { ...x.params, recipe: rec };
+      applyNatural(x); inspectorKey = ''; apply();
+    });
+  });
+}
+
+function openParamEditor(target) {
+  if (target && target.type !== 'param') target = null;
+  const isNew = !target;
+  let obj = target, before = target ? deepClone(target) : null;
+  let rec = target ? deepClone(target.params.recipe) : PM.TEMPLATES.openBox.make();
+  if (isNew) {
+    obj = newObjectData('param');
+    obj.params = { recipe: rec };
+    obj.name = 'Parametric part';
+    applyNatural(obj);
+    const [x, y] = freeSpot(obj, 0, 0) || [0, 0];
+    obj.pos = [x, y, 0];
+    state.objects.push(obj);
+    setSelection([obj.id]);
+  }
+  let timer = 0;
+  const live = (now = false) => {
+    clearTimeout(timer);
+    const go = () => {
+      const x = getObj(obj.id); if (!x) return;
+      x.params = { ...x.params, recipe: deepClone(rec) };
+      applyNatural(x); sync({ inspector: false }); showErrors();
+    };
+    if (now) go(); else timer = setTimeout(go, 350);
+  };
+  let box;
+  const kindOpts = sel => Object.entries(PM.KINDS).map(([k, d]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${d.label}</option>`).join('');
+  const opOpts = sel => PM.OPS.map(([k, l]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${l}</option>`).join('');
+  const render = () => {
+    const sizes = rec.params.map((p, i) => `<div class="prow"><input class="pname" data-pn="${i}" value="${esc(p.name)}" spellcheck="false" title="Name">
+      <span>=</span><input class="pexpr" data-pe="${i}" value="${esc(p.expr)}" spellcheck="false" title="Number or formula"><em data-pv="${i}"></em>
+      <button type="button" class="hib" data-pdel="${i}" title="Remove size">✕</button></div>`).join('');
+    const steps = rec.steps.map((s, i) => {
+      const kind = PM.KINDS[s.kind];
+      const fields = kind.fields.map(([k, label, def, wide]) => `<label class="pf ${wide ? 'wide' : ''}"><span>${label}</span><input data-sf="${i}" data-k="${k}" value="${esc(s.f[k] ?? def)}" spellcheck="false"></label>`).join('');
+      return `<details class="pstep ${s.op}" ${s._open ? 'open' : ''} data-si="${i}"><summary>
+        <input type="checkbox" data-son="${i}" ${s.on !== false ? 'checked' : ''} title="Use this step">
+        <b>${i + 1}.</b> <input class="sname" data-sn="${i}" value="${esc(s.name)}" spellcheck="false">
+        <select data-sop="${i}">${opOpts(s.op)}</select>
+        <span class="sbtns"><button type="button" class="hib" data-sup="${i}" title="Move up">↑</button><button type="button" class="hib" data-sdown="${i}" title="Move down">↓</button><button type="button" class="hib" data-sdel="${i}" title="Remove step">✕</button></span></summary>
+        <p class="perr small" data-serr="${s.id}" hidden></p>
+        <label class="pf wide"><span>Shape</span><select data-skind="${i}">${kindOpts(s.kind)}</select></label>
+        <div class="pfields">${fields}</div></details>`;
+    }).join('');
+    box.innerHTML = `${isNew ? `<label class="pf wide"><span>Start from</span><select data-tpl><option value="">(keep what's here)</option>${Object.entries(PM.TEMPLATES).map(([k, t]) => `<option value="${k}">${t.label}</option>`).join('')}</select></label>` : ''}
+      <h4 class="ph">Sizes <span class="muted small">use them in any step: L/2, wall*2, max(a, b)</span></h4>
+      <div class="psizes-edit">${sizes}</div>
+      <button type="button" class="btn small" data-padd>+ Add size</button>
+      <h4 class="ph">Steps <span class="muted small">in order; x, y is the middle, z the bottom</span></h4>
+      <div class="psteps">${steps}</div>
+      <div class="actions" style="margin-top:4px">${PM.OPS.map(([op, l]) => `<button type="button" class="btn small" data-sadd="${op}">+ ${l}</button>`).join('')}</div>`;
+    bind(); showErrors();
+  };
+  const showErrors = () => {
+    const r = PM.buildRecipe === undefined ? null : paramResults.get(JSON.stringify(getObj(obj.id)?.params?.recipe));
+    if (!r || !box) return;
+    rec.params.forEach((p, i) => {
+      const em = box.querySelector(`[data-pv="${i}"]`); if (!em) return;
+      const err = r.paramErrors[p.name];
+      em.textContent = err ? err : (p.name in r.values ? '= ' + fmt(r.values[p.name]) : '');
+      em.className = err ? 'perr' : 'muted';
+    });
+    $$('[data-serr]', box).forEach(pe => { const m = r.stepErrors[pe.dataset.serr]; pe.hidden = !m; pe.textContent = m || ''; pe.closest('details').classList.toggle('bad', !!m); });
+  };
+  const bind = () => {
+    const on = (sel, ev, fn) => $$(sel, box).forEach(e => e.addEventListener(ev, () => fn(e)));
+    $$('input', box).forEach(i => i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') e.preventDefault(); }));
+    on('[data-tpl]', 'change', e => { if (!e.value) return; rec = PM.TEMPLATES[e.value].make(); render(); live(true); });
+    on('[data-pn]', 'change', e => {
+      const i = +e.dataset.pn, old = rec.params[i].name, nu = e.value.trim();
+      rec.params[i].name = nu;
+      // rename it in every formula that used the old name
+      if (old && nu && /^[A-Za-z_]\w*$/.test(nu)) {
+        const re = new RegExp(`\\b${old}\\b(?!\\s*\\()`, 'g');
+        rec.params.forEach(p => { p.expr = String(p.expr).replace(re, nu); });
+        rec.steps.forEach(s => { for (const k in s.f) s.f[k] = String(s.f[k]).replace(re, nu); });
+        render();
+      }
+      live();
+    });
+    on('[data-pe]', 'input', e => { rec.params[+e.dataset.pe].expr = e.value; live(); });
+    on('[data-pdel]', 'click', e => { rec.params.splice(+e.dataset.pdel, 1); render(); live(); });
+    on('[data-padd]', 'click', () => {
+      let n = 1; while (rec.params.some(p => p.name === 'size' + n)) n++;
+      rec.params.push({ name: 'size' + n, expr: '10' }); render();
+      box.querySelector(`[data-pn="${rec.params.length - 1}"]`)?.select();
+    });
+    on('details.pstep', 'toggle', e => { rec.steps[+e.dataset.si]._open = e.open; });
+    on('[data-son]', 'change', e => { rec.steps[+e.dataset.son].on = e.checked; live(); });
+    on('[data-sn]', 'input', e => { rec.steps[+e.dataset.sn].name = e.value; });
+    $$('summary input, summary select, summary button', box).forEach(x => x.addEventListener('click', ev => ev.stopPropagation()));
+    on('[data-sop]', 'change', e => { rec.steps[+e.dataset.sop].op = e.value; render(); live(); });
+    on('[data-skind]', 'change', e => {
+      const s = rec.steps[+e.dataset.skind], fresh = PM.newStep(e.value, s.op);
+      for (const k in fresh.f) if (k in s.f) fresh.f[k] = s.f[k]; // keep placement, copies, ...
+      Object.assign(s, { kind: e.value, f: fresh.f, name: s.name === PM.KINDS[s.kind].label ? fresh.name : s.name });
+      render(); live();
+    });
+    on('[data-sf]', 'input', e => { rec.steps[+e.dataset.sf].f[e.dataset.k] = e.value; live(); });
+    on('[data-sup]', 'click', e => { const i = +e.dataset.sup; if (i > 0) { [rec.steps[i - 1], rec.steps[i]] = [rec.steps[i], rec.steps[i - 1]]; render(); live(); } });
+    on('[data-sdown]', 'click', e => { const i = +e.dataset.sdown; if (i < rec.steps.length - 1) { [rec.steps[i + 1], rec.steps[i]] = [rec.steps[i], rec.steps[i + 1]]; render(); live(); } });
+    on('[data-sdel]', 'click', e => { rec.steps.splice(+e.dataset.sdel, 1); render(); live(); });
+    on('[data-sadd]', 'click', e => {
+      const s = PM.newStep(e.dataset.sadd === 'add' ? 'box' : 'cylinder', e.dataset.sadd);
+      s._open = true; rec.steps.push(s); render(); live();
+    });
+  };
+  const restore = () => {
+    clearTimeout(timer);
+    if (isNew) { state.objects = state.objects.filter(x => x.id !== obj.id); selection.delete(obj.id); }
+    else { const x = getObj(obj.id); if (x) Object.assign(x, before); }
+    inspectorKey = ''; sync();
+  };
+  openDialog({
+    title: isNew ? 'New parametric part' : 'Parametric part: ' + esc(obj.name),
+    ok: isNew ? 'Add part' : 'Done',
+    body: '<div class="pedit"></div>',
+    onOpen: form => {
+      form.classList.add('wide');
+      box = $('.pedit', form);
+      $('[data-dlg=cancel]', form).onclick = () => { restore(); $('#dialog').classList.add('hidden'); };
+      render(); live(true);
+    },
+    onOk: () => {
+      clearTimeout(timer);
+      rec.steps.forEach(s => { delete s._open; });
+      const x = getObj(obj.id); if (!x) return;
+      x.params = { ...x.params, recipe: deepClone(rec) };
+      applyNatural(x);
+      const r = paramResult(x);
+      if (!r.geometry) { toast('The part is empty: add a shape step', 'error'); return false; }
+      inspectorKey = ''; apply();
+      if (isNew) toast('Parametric part added. Change its sizes on the right');
+    },
+  });
+}
+
 function openKeychainTool() {
   closeMenus();
   const d = $('#dialog');
@@ -4022,7 +4201,7 @@ function openKeychainTool() {
   };
 }
 
-const COMMANDS = {  designs: openModal, closeModal, undo, redo, keychain: openKeychainTool, imageToPrint: openKeychainTool,
+const COMMANDS = {  designs: openModal, parametric: () => openParamEditor(), editParam: () => openParamEditor(selectedObjs()[0]), closeModal, undo, redo, keychain: openKeychainTool, imageToPrint: openKeychainTool,
   acctMenu: () => { const m = $('#acctMenu'), was = m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', !was); },
   signOut, changePassword, adminPanel: openAdmin, closeAdmin: () => $('#adminModal').classList.add('hidden'),
   copy: copySelection, paste, duplicate: () => duplicateSelection(true), delete: deleteSelection,
@@ -4141,6 +4320,7 @@ function commandList() {
     { name: 'Pattern / array…', run: patternSelection, when: sel }, { name: 'Scale by percent…', run: scaleSelection, when: sel },
     { name: 'Make lid for box…', run: makeLid, when: sel },
     { name: 'Image to print…', run: openKeychainTool },
+    { name: 'New parametric part…', run: () => openParamEditor() },
     { name: 'Engrave into the part it sits on', run: () => engraveSelection('engrave'), when: sel }, { name: 'Emboss onto the part it sits on', run: () => engraveSelection('emboss'), when: sel },
     { name: 'Spread evenly along X', run: () => distribute(0), when: sel }, { name: 'Spread evenly along Y', run: () => distribute(1), when: sel },
     { name: 'Toggle hole / solid', key: 'H', run: () => setHole(!selectedObjs().every(o => o.hole)), when: sel },
@@ -4417,6 +4597,7 @@ function renderInspector() {
       ? `<div class="seg" title="Keep colours: each part keeps its own colour. One colour: everything is merged into one solid."><button data-gmode="colors" class="${o.params?.mode === 'colors' ? 'on' : ''}">Keep colours</button><button data-gmode="union" class="${o.params?.mode === 'colors' ? '' : 'on'}">One colour</button></div>` : ''}
     ${o.params?.mode === 'colors' ? '<p class="muted small">Each part keeps its own colour. Ungroup to change one.</p>' : colorRow(o.color)}
     ${params ? `<h4>Properties</h4>${params}` : ''}
+    ${o.type === 'param' ? paramInspectorHTML(o) : ''}
     <h4>Shape modifiers</h4>
     <div class="mods">${modsHTML}</div>
     <h4>Size (mm) <label><input type="checkbox" id="lockAspect" ${lockAspect ? 'checked' : ''}> Keep proportions</label></h4>
@@ -4458,6 +4639,7 @@ function renderInspector() {
     x.params = mode === 'union' ? {} : { mode };
     inspectorKey = ''; apply();
   }));
+  if (o.type === 'param') bindParamInspector(el, cur);
   $('#engraveDepth', el)?.addEventListener('change', e => { const v = parseFloat(e.target.value); if (v > 0) { state.settings.engraveDepth = rnd(v, 2); scheduleSave(); } });
   $$('input[data-k="dims"], input[data-k="pos"], input[data-k="rot"]', el).forEach(inp => inp.addEventListener('change', () => {
     const x = cur(); if (!x) return;

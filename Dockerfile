@@ -12,7 +12,7 @@ RUN set -e; mkdir textfonts; cd node_modules/@fontsource; \
     done
 # licence texts of everything bundled, served at /licenses/
 RUN set -e; mkdir -p /build/licenses; cd node_modules; \
-    for p in three three-mesh-bvh three-bvh-csg replicad replicad-opencascadejs; do cp "$p/LICENSE" "/build/licenses/$p.txt"; done; \
+    for p in three three-mesh-bvh three-bvh-csg; do cp "$p/LICENSE" "/build/licenses/$p.txt"; done; \
     cp three/examples/fonts/LICENSE /build/licenses/three-typeface-fonts.txt 2>/dev/null || true; \
     for p in @fontsource/*; do f=$(ls "$p" | grep -iE '^(LICENSE|OFL)' | head -1); [ -n "$f" ] && cp "$p/$f" "/build/licenses/fontsource-${p#@fontsource/}.txt"; done; true
 
@@ -27,9 +27,6 @@ COPY --from=deps /build/node_modules/three/examples/jsm     /usr/share/nginx/htm
 COPY --from=deps /build/node_modules/three/examples/fonts   /usr/share/nginx/html/vendor/three/examples/fonts
 COPY --from=deps /build/node_modules/three-mesh-bvh/build   /usr/share/nginx/html/vendor/three-mesh-bvh/build
 COPY --from=deps /build/node_modules/three-bvh-csg/build    /usr/share/nginx/html/vendor/three-bvh-csg/build
-COPY --from=deps /build/node_modules/replicad/dist           /usr/share/nginx/html/vendor/replicad
-COPY --from=deps /build/node_modules/replicad-opencascadejs/dist/replicad_single.js   /usr/share/nginx/html/vendor/replicad-opencascadejs/
-COPY --from=deps /build/node_modules/replicad-opencascadejs/dist/replicad_single.wasm /usr/share/nginx/html/vendor/replicad-opencascadejs/
 COPY --from=deps /build/node_modules/@fontsource/fredoka/files /usr/share/nginx/html/vendor/fonts
 COPY --from=deps /build/textfonts                           /usr/share/nginx/html/vendor/textfonts
 COPY --from=deps /build/licenses                            /usr/share/nginx/html/licenses

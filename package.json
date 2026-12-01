@@ -24,8 +24,6 @@
     "@fontsource/stardos-stencil": "5.3.0",
     "three": "0.170.0",
     "three-mesh-bvh": "0.8.3",
-    "replicad": "1.2.1",
-    "replicad-opencascadejs": "1.2.1",
     "three-bvh-csg": "0.0.17"
   }
 }

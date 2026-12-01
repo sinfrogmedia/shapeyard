@@ -539,3 +539,14 @@ body.placing #viewport canvas { cursor: copy; }
 .pf { display: grid; gap: 2px; font-size: 12px; }
 .pf.wide { grid-column: 1 / -1; }
 @media (max-width: 520px) { .prow { grid-template-columns: 80px auto 1fr auto; } .prow em { grid-column: 1 / -1; } }
+/* the parametric editor docks on the right so the model stays visible (and can be orbited) while editing */
+#dialog.docked { background: transparent; pointer-events: none; justify-content: flex-end; align-items: stretch; padding: 12px; }
+#dialog.docked .dialog-card.wide { pointer-events: auto; width: min(460px, 100%); max-height: none; height: 100%; }
+body.mobile #dialog.docked { align-items: flex-end; }
+body.mobile #dialog.docked .dialog-card.wide { height: 55dvh; width: 100%; }
+.pedit, .pedit .pf, .pedit .prow > * { min-width: 0; }
+.pedit select, .pedit .pf input { width: 100%; min-width: 0; }
+.pedit .ph { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.pstep > summary select { width: auto; flex: 0 0 auto; }
+.dialog-card.wide .dlg-body { overflow-x: hidden; }
+.dialog-card.wide .dlg-body { grid-template-columns: minmax(0, 1fr); scrollbar-gutter: stable; }

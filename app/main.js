@@ -2870,7 +2870,7 @@ function openDialog({ title, body, ok = 'Apply', onOk, onOpen }) {
   const d = $('#dialog');
   d.innerHTML = `<form class="modal-card dialog-card" novalidate><header><h2>${title}</h2></header><div class="dlg-body">${body}</div>
     <div class="dlg-actions"><button type="button" class="btn" data-dlg="cancel">Cancel</button><button type="submit" class="btn accent">${ok}</button></div></form>`;
-  d.classList.remove('hidden');
+  d.classList.remove('hidden', 'docked');
   const form = $('form', d);
   const close = () => d.classList.add('hidden');
   $('[data-dlg=cancel]', d).onclick = close;
@@ -4009,7 +4009,7 @@ function openParamEditor(target) {
     ok: isNew ? 'Add part' : 'Done',
     body: '<div class="pedit"></div>',
     onOpen: form => {
-      form.classList.add('wide');
+      form.classList.add('wide'); $('#dialog').classList.add('docked');
       box = $('.pedit', form);
       $('[data-dlg=cancel]', form).onclick = () => { restore(); $('#dialog').classList.add('hidden'); };
       render(); live(true);
@@ -5126,7 +5126,7 @@ $('#layerH').addEventListener('change', e => { state.settings.layerH = +e.target
 /* --- keyboard --- */
 window.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return openCmdk(); }
-  if (dialogOpen()) { if (e.key === 'Escape') $('#dialog').classList.add('hidden'); return; }
+  if (dialogOpen()) { if (e.key === 'Escape') $('#dialog [data-dlg=cancel]')?.click(); return; } // Escape = Cancel (the parametric editor puts its live changes back)
   if (!$('#ctxMenu').classList.contains('hidden') && e.key === 'Escape') return closeMenus();
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   if (!$('#modal').classList.contains('hidden')) { if (e.key === 'Escape') closeModal(); return; }

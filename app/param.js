@@ -92,6 +92,7 @@ export function splitPoints(s) {
 // Every field is a formula. Placement: x, y = middle of the shape, z = its bottom.
 const PLACE = [['x', 'X', '0'], ['y', 'Y', '0'], ['z', 'Z (bottom)', '0']];
 const TURN = [['rx', 'Turn X°', '0'], ['ry', 'Turn Y°', '0'], ['rz', 'Turn Z°', '0']];
+const MIRROR = [['mx', 'Mirror copy across X = 0 (1 = yes)', '0'], ['my', 'Mirror copy across Y = 0 (1 = yes)', '0']];
 const COPIES = [['nx', 'Copies along X', '1'], ['dx', 'X spacing', '10'], ['ny', 'Copies along Y', '1'], ['dy', 'Y spacing', '10']];
 export const KINDS = {
   box: { label: 'Box', fields: [['w', 'Width (X)', '20'], ['d', 'Depth (Y)', '20'], ['h', 'Height (Z)', '20'], ['r', 'Round corners', '0'], ...PLACE] },
@@ -100,9 +101,11 @@ export const KINDS = {
   sphere: { label: 'Sphere', fields: [['dia', 'Diameter', '20'], ...PLACE] },
   tube: { label: 'Tube', fields: [['dia', 'Outside diameter', '20'], ['wall', 'Wall', '2'], ['h', 'Height', '20'], ['sides', 'Sides', '64'], ...PLACE] },
   polygon: { label: 'Polygon (n sides)', fields: [['n', 'Sides', '6'], ['dia', 'Corner-to-corner', '20'], ['h', 'Height', '10'], ...PLACE] },
+  screw: { label: 'Screw hole (use with Cut)', fields: [['dia', 'Hole diameter', '3.4'], ['head', 'Head diameter', '6.5'], ['hd', 'Head depth', '3'], ['cs', 'Countersunk (1 = yes)', '0'], ['h', 'Total depth', '10'], ...PLACE] },
+  slot: { label: 'Slot (rounded ends)', fields: [['len', 'Length (end to end)', '20'], ['w', 'Width', '5'], ['h', 'Height', '10'], ...PLACE] },
   sketch: { label: 'Sketch outline, pulled up', fields: [['pts', 'Corners x, y; x, y; ...', '0, 0; 30, 0; 30, 10; 0, 20', 'wide'], ['h', 'Height', '10'], ['z', 'Z (bottom)', '0']] },
 };
-for (const k of Object.values(KINDS)) k.fields.push(...TURN, ...COPIES);
+for (const k of Object.values(KINDS)) k.fields.push(...TURN, ...COPIES, ...MIRROR);
 export const OPS = [['add', 'Add'], ['cut', 'Cut away'], ['intersect', 'Keep overlap']];
 
 export function newStep(kind = 'box', op = 'add') {
@@ -200,6 +203,18 @@ function shapeGeo(kind, v) {
       const hole = new THREE.Path(); hole.absarc(0, 0, ri, 0, Math.PI * 2, true); s.holes.push(hole);
       return new THREE.ExtrudeGeometry(s, { depth: pos(v.h), bevelEnabled: false, curveSegments: Math.ceil(sides(v.sides) / 4) });
     }
+    case 'screw': { // one closed solid of revolution: shaft, then a flat or countersunk head at the top
+      const h = pos(v.h), r = pos(v.dia) / 2, R = Math.max(pos(v.head) / 2, r), hd = Math.min(Math.max(v.hd, 0), h);
+      const P = (x, y) => new THREE.Vector2(x, y);
+      const prof = v.cs >= 0.5 ? [P(0, 0), P(r, 0), P(r, Math.max(0, h - (R - r))), P(R, h), P(0, h)]
+        : [P(0, 0), P(r, 0), P(r, h - hd), P(R, h - hd), P(R, h), P(0, h)];
+      return new THREE.LatheGeometry(prof, 64).rotateX(Math.PI / 2);
+    }
+    case 'slot': {
+      const w = pos(v.w), L = Math.max(pos(v.len), w + 0.02), a = (L - w) / 2, r = w / 2, s = new THREE.Shape();
+      s.moveTo(-a, -r); s.lineTo(a, -r); s.absarc(a, 0, r, -Math.PI / 2, Math.PI / 2); s.lineTo(-a, r); s.absarc(-a, 0, r, Math.PI / 2, Math.PI * 1.5);
+      return new THREE.ExtrudeGeometry(s, { depth: pos(v.h), bevelEnabled: false, curveSegments: 16 });
+    }
     case 'sketch': {
       const pts = v.pts.map(([x, y]) => new THREE.Vector2(x, y));
       if (pts.length < 3) throw new Error('an outline needs at least 3 corners');
@@ -245,6 +260,13 @@ function stepGeometry(step, vars) {
     const m = new THREE.Matrix4().makeTranslation((v.x ?? 0) + i * v.dx, (v.y ?? 0) + j * v.dy, v.z ?? 0).multiply(turn);
     parts.push(base.clone().applyMatrix4(m));
   }
+  // mirror copies across the X = 0 / Y = 0 planes (a mirror turns the faces inside out: swap two corners back)
+  const mirrored = (g, sx, sy) => { const c = g.clone().scale(sx, sy, 1), a = c.attributes.position.array;
+    for (let i = 0; i < a.length; i += 9) for (let k = 0; k < 3; k++) { const t = a[i + 3 + k]; a[i + 3 + k] = a[i + 6 + k]; a[i + 6 + k] = t; }
+    c.computeVertexNormals(); return c; };
+  const n0 = parts.length;
+  if (v.mx >= 0.5) for (let i = 0; i < n0; i++) parts.push(mirrored(parts[i], -1, 1));
+  if (v.my >= 0.5) for (let i = 0, n = parts.length; i < n; i++) parts.push(mirrored(parts[i], 1, -1));
   if (parts.length === 1) return parts[0];
   // copies may overlap (tight spacing): join them properly
   let acc = brushOf(parts[0]);

@@ -30,6 +30,7 @@
     <div class="brand"><span class="mark"><svg viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12v9M20 7.5 12 12 4 7.5"/></svg></span><span class="brand-name">Shapeyard</span></div>
     <button class="tb icon" data-cmd="designs" data-icon="folder" title="Your designs"></button>
     <input id="projectName" spellcheck="false" title="Design name">
+    <div class="modeswitch" id="modeSwitch" title="Switch between the shapes designer and the CAD designer"><button type="button" data-mode="shapes" class="on">Shapes</button><button type="button" data-mode="cad">CAD</button></div>
     <div class="sep"></div>
     <button class="tb icon" data-cmd="undo" data-icon="undo" title="Undo (Ctrl+Z)"></button>
     <button class="tb icon" data-cmd="redo" data-icon="redo" title="Redo (Ctrl+Y)"></button>
@@ -121,6 +122,22 @@
         <button data-cmd="signOut">Sign out</button>
       </div>
     </div>  </header>
+  <section id="cadPane" hidden>
+    <aside class="cadside">
+      <div class="cadsec"><h4>Sizes <button type="button" class="btn small" id="cadAddParam">+ Size</button></h4><div id="cadParams"></div></div>
+      <div class="cadsec grow"><h4>Steps <span class="menu-wrap"><button type="button" class="btn small" id="cadTpl">Start from…</button><div class="menu hidden" id="cadTplMenu"></div></span></h4><div id="cadTimeline"></div>
+        <div class="cadadd"><button type="button" class="btn small" data-cadadd="extrude">+ Extrude</button><button type="button" class="btn small" data-cadadd="revolve">+ Revolve</button><button type="button" class="btn small" data-cadadd="hole">+ Hole</button><button type="button" class="btn small" data-cadadd="fillet">+ Round</button><button type="button" class="btn small" data-cadadd="chamfer">+ Chamfer</button><button type="button" class="btn small" data-cadadd="shell">+ Shell</button><button type="button" class="btn small" data-cadadd="mirror">+ Mirror</button></div></div>
+    </aside>
+    <div id="cadView"><canvas id="cadCanvas"></canvas>
+      <div class="cadviews"><button type="button" class="btn small" id="cadFit">Fit</button><button type="button" class="btn small" data-cadview="0,0,1">Top</button><button type="button" class="btn small" data-cadview="0,-1,0">Front</button><button type="button" class="btn small" data-cadview="1,0,0">Right</button><button type="button" class="btn small" data-cadview="1,-1.3,1">3D</button></div>
+      <div id="cadStatus">Starting the CAD engine…</div>
+    </div>
+    <aside class="cadside right">
+      <div class="cadsec grow"><h4>Step</h4><div id="cadEditor"></div></div>
+      <div class="cadsec"><h4>Use it</h4><div class="cadadd"><button type="button" class="btn accent small" id="cadSend" title="Put this part into the shapes designer as a solid">Send to Shapes</button><button type="button" class="btn small" id="cadStl">Export STL</button><button type="button" class="btn small" id="cadStep" title="For other CAD programs">Export STEP</button></div>
+      <p class="muted small credit">CAD engine: <a href="licenses/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">replicad and OpenCascade</a></p></div>
+    </aside>
+  </section>
 
   <aside id="palette" class="sheet">
     <div class="sheet-head mobile-only"><span>Add a shape</span><button class="tb icon" data-close-sheet data-icon="x" title="Close"></button></div>

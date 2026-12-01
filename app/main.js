@@ -16,6 +16,7 @@ import * as G from './geo.js?v=__BUILD__'; // build stamp: browsers fetch new fi
 import * as KC from './keychain.js?v=__BUILD__';
 import * as LID from './lid.js?v=__BUILD__';
 import { repairMesh } from './repair.js?v=__BUILD__';
+import * as CAD from './cad.js?v=__BUILD__';
 import * as PM from './param.js?v=__BUILD__';
 
 /* =====================================================================
@@ -2510,10 +2511,12 @@ function commit() {
 }
 function apply(opts) { commit(); sync(opts); }
 function undo() {
+  if (CAD.isOpen()) return CAD.undo();
   if (history.index <= 0) return;
   history.index--; state.objects = JSON.parse(history.stack[history.index]); sync(); scheduleSave();
 }
 function redo() {
+  if (CAD.isOpen()) return CAD.redo();
   if (history.index >= history.stack.length - 1) return;
   history.index++; state.objects = JSON.parse(history.stack[history.index]); sync(); scheduleSave();
 }
@@ -3288,7 +3291,7 @@ function serialize() {
   const walk = list => list.forEach(o => { if (o.params?.blob) used.add(o.params.blob); if (o.children) walk(o.children); });
   walk(state.objects);
   const blobs = {}; used.forEach(id => { if (state.blobs[id]) blobs[id] = state.blobs[id]; });
-  return { format: 'shapeyard', version: 1, id: state.id, name: state.name, objects: state.objects, blobs, settings: state.settings, workplane: state.workplane || null };
+  return { format: 'shapeyard', version: 1, id: state.id, name: state.name, objects: state.objects, blobs, settings: state.settings, workplane: state.workplane || null, cad: CAD.getDoc() };
 }
 function saveFile() {
   download(JSON.stringify(serialize()), slug(state.name) + '.shapeyard.json', 'application/json');
@@ -3561,7 +3564,7 @@ function saveNow() {
   if (!serverMode) { saveLocal(); return Promise.resolve(); }
   if (!account) return Promise.resolve();
   // an empty new design doesn't use one of your slots until you put something in it
-  if (!onServer.has(state.id) && !state.objects.length) { setSaveState('Not saved yet'); return Promise.resolve(); }
+  if (!onServer.has(state.id) && !state.objects.length && !CAD.getDoc()) { setSaveState('Not saved yet'); return Promise.resolve(); }
   if (saving) { saveAgain = true; return saving; }
   const id = state.id;
   const body = { name: state.name, count: state.objects.length, thumb: captureThumb(), data: serialize() };
@@ -3585,6 +3588,7 @@ function loadDesignData(data) {
   state.objects = deepClone(data.objects || []);
   state.blobs = { ...(data.blobs || {}) };
   state.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  CAD.setDoc(data.cad || null);
   blobArrays.clear();
   selection.clear();
   const w = data.workplane;
@@ -5130,6 +5134,7 @@ window.addEventListener('keydown', e => {
   if (!$('#ctxMenu').classList.contains('hidden') && e.key === 'Escape') return closeMenus();
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   if (!$('#modal').classList.contains('hidden')) { if (e.key === 'Escape') closeModal(); return; }
+  if (CAD.isOpen() && !((e.ctrlKey || e.metaKey) && /^[zys]$/i.test(e.key))) return; // the CAD screen has its own controls
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   const stop = () => e.preventDefault();
   if (mod && k === 'z' && !e.shiftKey) { stop(); undo(); }
@@ -5281,4 +5286,19 @@ tween = null;
 if (state.objects.length) setTimeout(() => fitView(), 60);
 setSaveState(lastRaw ? (serverMode ? 'Saved to your account' : 'Saved in browser') : 'Not saved yet');
 requestAnimationFrame(loop);
+
+/* --- Shapes | CAD switch: CAD mode is its own feature-based designer (cad.js); parts come back as solids --- */
+CAD.init({
+  toast,
+  name: () => state.name,
+  onChange: () => scheduleSave(),
+  sendToShapes: (geo, name) => { setWorkspace('shapes'); addImported(geo, name, { name }); toast('CAD part added to Shapes'); },
+});
+function setWorkspace(mode) {
+  const cad = mode === 'cad';
+  document.body.classList.toggle('cadmode', cad);
+  $$('#modeSwitch [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  if (cad) { closeMenus(); setTool('select'); CAD.show(); } else { CAD.hide(); invalidate(); }
+}
+$$('#modeSwitch [data-mode]').forEach(b => b.addEventListener('click', () => setWorkspace(b.dataset.mode)));
 window.shapeyard = { state, sync, apply, groupSelection, setSelection, addFromPalette, get camera() { return camera; }, orbit, transform, pivot, selection, COMMANDS, distribute, meshes, geoVolume }; // handy for debugging in the console

@@ -16,6 +16,7 @@ import * as G from './geo.js?v=__BUILD__'; // build stamp: browsers fetch new fi
 import * as KC from './keychain.js?v=__BUILD__';
 import * as LID from './lid.js?v=__BUILD__';
 import { repairMesh } from './repair.js?v=__BUILD__';
+import { SHAPEYARD_THEME } from './cadtheme.js?v=__BUILD__';
 import * as PM from './param.js?v=__BUILD__';
 
 /* =====================================================================
@@ -5301,15 +5302,28 @@ function ensureCad() {
   cadFrame = document.createElement('iframe');
   cadFrame.id = 'cadFrame'; cadFrame.title = 'SolidCraft CAD'; cadFrame.src = 'cad/?embed=editor';
   cadFrame.allow = 'clipboard-read; clipboard-write; fullscreen';
+  cadFrame.style.visibility = 'hidden'; // shown once it wears Shapeyard's colours
   $('#cadPane .cadhost').appendChild(cadFrame);
   setCadStatus('Starting the CAD engine… the first time takes a little while');
   cadReady = new Promise((res, rej) => {
     const t0 = Date.now();
     const wait = () => { const a = cadApi(); if (a) return res(a); if (Date.now() - t0 > 240000) return rej(new Error('The CAD engine did not start')); setTimeout(wait, 400); };
     wait();
-  }).then(async a => { await loadCadDoc(); setCadStatus(''); return a; })
+  }).then(async a => { await applyCadTheme(a); cadFrame.style.visibility = ''; await loadCadDoc(); setCadStatus(''); return a; })
     .catch(e => { setCadStatus(`${e.message}. It needs a browser with WebGPU or WebGL2.`, true); cadReady = null; cadFrame?.remove(); cadFrame = null; throw e; });
   return cadReady;
+}
+/** Dress SolidCraft in Shapeyard's colours: its own custom-theme feature, through a settings profile.
+ *  (The embed keeps nothing in the browser, so this runs every time it starts.) */
+async function applyCadTheme(a) {
+  try {
+    await a.execute('settings.profile.save', { name: 'Current' });
+    const exp = await a.execute('settings.profile.export', { name: 'Current' });
+    const p = structuredClone(exp.profile || exp);
+    p.name = 'Shapeyard'; p.themes = [SHAPEYARD_THEME]; p.preferences.theme = 'shapeyard';
+    await a.execute('settings.profile.import', { profile: p, name: 'Shapeyard' });
+    await a.execute('settings.profile.apply', { name: 'Shapeyard' });
+  } catch (e) { console.warn('CAD theme not applied:', e); }
 }
 /** Put this design's CAD part into SolidCraft (or start an empty one). */
 async function loadCadDoc() {

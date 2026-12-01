@@ -3288,7 +3288,7 @@ function serialize() {
   const walk = list => list.forEach(o => { if (o.params?.blob) used.add(o.params.blob); if (o.children) walk(o.children); });
   walk(state.objects);
   const blobs = {}; used.forEach(id => { if (state.blobs[id]) blobs[id] = state.blobs[id]; });
-  return { format: 'shapeyard', version: 1, id: state.id, name: state.name, objects: state.objects, blobs, settings: state.settings, workplane: state.workplane || null };
+  return { format: 'shapeyard', version: 1, id: state.id, name: state.name, objects: state.objects, blobs, settings: state.settings, workplane: state.workplane || null, cad: state.cad || null };
 }
 function saveFile() {
   download(JSON.stringify(serialize()), slug(state.name) + '.shapeyard.json', 'application/json');
@@ -3561,7 +3561,7 @@ function saveNow() {
   if (!serverMode) { saveLocal(); return Promise.resolve(); }
   if (!account) return Promise.resolve();
   // an empty new design doesn't use one of your slots until you put something in it
-  if (!onServer.has(state.id) && !state.objects.length) { setSaveState('Not saved yet'); return Promise.resolve(); }
+  if (!onServer.has(state.id) && !state.objects.length && !state.cad) { setSaveState('Not saved yet'); return Promise.resolve(); }
   if (saving) { saveAgain = true; return saving; }
   const id = state.id;
   const body = { name: state.name, count: state.objects.length, thumb: captureThumb(), data: serialize() };
@@ -3585,6 +3585,8 @@ function loadDesignData(data) {
   state.objects = deepClone(data.objects || []);
   state.blobs = { ...(data.blobs || {}) };
   state.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  state.cad = typeof data.cad === 'string' ? data.cad : null;
+  cadDesignChanged();
   blobArrays.clear();
   selection.clear();
   const w = data.workplane;
@@ -5130,6 +5132,10 @@ window.addEventListener('keydown', e => {
   if (!$('#ctxMenu').classList.contains('hidden') && e.key === 'Escape') return closeMenus();
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   if (!$('#modal').classList.contains('hidden')) { if (e.key === 'Escape') closeModal(); return; }
+  if (document.body.classList.contains('cadmode')) { // CAD mode: SolidCraft has its own keys; only Ctrl+S saves here
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); pullCad().finally(() => saveNow()); }
+    return;
+  }
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   const stop = () => e.preventDefault();
   if (mod && k === 'z' && !e.shiftKey) { stop(); undo(); }
@@ -5281,4 +5287,105 @@ tween = null;
 if (state.objects.length) setTimeout(() => fitView(), 60);
 setSaveState(lastRaw ? (serverMode ? 'Saved to your account' : 'Saved in browser') : 'Not saved yet');
 requestAnimationFrame(loop);
+
+/* =====================================================================
+   CAD mode: SolidCraft (served at /cad/) in its editing embed. The design keeps SolidCraft's document as text
+   (state.cad); SolidCraft's own browser API moves it in and out. "Send to Shapes" turns its solids into parts.
+   (var, not let: loadDesignData can run before this point and must find them.)
+   ===================================================================== */
+var cadFrame = null, cadReady = null, cadLoadedFor = null, cadTimer = 0, cadBusy = false;
+function cadApi() { try { return cadFrame?.contentWindow?.solidcraft || null; } catch { return null; } }
+function setCadStatus(t, bad = false) { const s = $('#cadStatus'); if (s) { s.textContent = t; s.classList.toggle('bad', bad); } }
+function ensureCad() {
+  if (cadReady) return cadReady;
+  cadFrame = document.createElement('iframe');
+  cadFrame.id = 'cadFrame'; cadFrame.title = 'SolidCraft CAD'; cadFrame.src = 'cad/?embed=editor';
+  cadFrame.allow = 'clipboard-read; clipboard-write; fullscreen';
+  $('#cadPane .cadhost').appendChild(cadFrame);
+  setCadStatus('Starting the CAD engine… the first time takes a little while');
+  cadReady = new Promise((res, rej) => {
+    const t0 = Date.now();
+    const wait = () => { const a = cadApi(); if (a) return res(a); if (Date.now() - t0 > 240000) return rej(new Error('The CAD engine did not start')); setTimeout(wait, 400); };
+    wait();
+  }).then(async a => { await loadCadDoc(); setCadStatus(''); return a; })
+    .catch(e => { setCadStatus(`${e.message}. It needs a browser with WebGPU or WebGL2.`, true); cadReady = null; cadFrame?.remove(); cadFrame = null; throw e; });
+  return cadReady;
+}
+/** Put this design's CAD part into SolidCraft (or start an empty one). */
+async function loadCadDoc() {
+  const a = cadApi(); if (!a) return;
+  cadBusy = true;
+  try {
+    if (state.cad) await a.request('document.import', { text: state.cad, name: state.name });
+    else await a.execute('file.new', { name: state.name });
+    const ex = await a.request('document.export');
+    await a.request('document.saved', { revision: ex.revision });
+    cadLoadedFor = state.id;
+  } catch (e) { setCadStatus('Could not open the CAD part: ' + e.message, true); }
+  finally { cadBusy = false; }
+}
+/** Keep SolidCraft's design inside this design: copy it out whenever it has changes. */
+async function pullCad() {
+  const a = cadApi(); if (!a || cadBusy || cadLoadedFor !== state.id) return false;
+  cadBusy = true;
+  try {
+    const ex = await a.request('document.export');
+    if (!ex.dirty) return false;
+    state.cad = ex.text;
+    await a.request('document.saved', { revision: ex.revision });
+    scheduleSave();
+    return true;
+  } catch { return false; }
+  finally { cadBusy = false; }
+}
+/** Another design was opened: SolidCraft shows its CAD part. */
+function cadDesignChanged() { if (cadApi() && cadLoadedFor !== state.id) loadCadDoc(); }
+
+async function cadToShapes() {
+  const a = await ensureCad();
+  await pullCad();
+  const ins = await a.inspect({});
+  const bodies = (ins.bodies || []).filter(b => b.visible !== false && b.hidden !== true);
+  if (!bodies.length) { toast('Nothing to send yet: make a solid in CAD first', 'error'); return; }
+  const added = [];
+  setCadStatus('Sending…');
+  for (const b of bodies) {
+    const name = b.name ?? b.body ?? b.id;
+    let m = null;
+    for (const tolerance of [0.05, 0.12, 0.3, 0.8, 2]) { // finer first; coarser if the part is too detailed for one read
+      try { m = await a.execute('model.mesh', { body: name, tolerance }); break; }
+      catch (e) { if (!/at most|too many|8192|16384|limit/i.test(e.message)) { toast(`${name}: ${e.message}`, 'error'); break; } }
+    }
+    if (!m?.triangles?.length) continue;
+    const pos = new Float32Array(m.triangles.length * 9);
+    m.triangles.forEach((t, i) => t.forEach((v, k) => pos.set(m.positions[v], i * 9 + k * 3)));
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const o = addImported(g, String(name), { batch: true, name: String(name) + ' (CAD)' });
+    if (o) added.push(o);
+  }
+  setCadStatus('');
+  if (!added.length) { toast('Nothing could be sent', 'error'); return; }
+  setWorkspace('shapes');
+  setSelection(added.map(o => o.id));
+  apply();
+  toast(`${added.length} part${added.length > 1 ? 's' : ''} added from CAD`);
+}
+
+function setWorkspace(mode) {
+  const cad = mode === 'cad';
+  document.body.classList.toggle('cadmode', cad);
+  $('#cadPane').hidden = !cad;
+  $$('#modeSwitch [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  clearInterval(cadTimer);
+  if (cad) {
+    closeMenus(); setTool('select');
+    ensureCad().then(() => cadFrame?.focus()).catch(() => { });
+    cadTimer = setInterval(pullCad, 2500);
+  } else { pullCad(); invalidate(); }
+}
+$$('#modeSwitch [data-mode]').forEach(b => b.addEventListener('click', () => setWorkspace(b.dataset.mode)));
+$('#cadSend').addEventListener('click', () => cadToShapes().catch(e => toast(e.message, 'error')));
+window.addEventListener('pagehide', () => { pullCad(); });
+
 window.shapeyard = { state, sync, apply, groupSelection, setSelection, addFromPalette, get camera() { return camera; }, orbit, transform, pivot, selection, COMMANDS, distribute, meshes, geoVolume }; // handy for debugging in the console

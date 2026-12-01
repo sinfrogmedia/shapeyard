@@ -56,7 +56,15 @@ const F = [
   ['fillGaps', 'Close small gaps in the outline (mm)', 0.6, 'num:0:5:0.1', 'Picture', s => s.src === 'image'],
   ['detail', 'Smallest detail kept (mm)', 0.4, 'num:0:3:0.05', 'Picture'],
 ];
-export const defaults = () => Object.fromEntries([['src', 'shape'], ['shape', 'heart'], ...F.map(([k, , d]) => [k, d])]);
+const factory = () => Object.fromEntries([['src', 'shape'], ['shape', 'heart'], ...F.map(([k, , d]) => [k, d])]);
+/** Your own starting settings (blade, handle, imprint…), kept in this browser. The picture and shape aren't part of them. */
+const MY_DEFAULTS = 'shapeyard.cookie.defaults';
+const myDefaults = () => { try { return JSON.parse(localStorage.getItem(MY_DEFAULTS) || 'null'); } catch { return null; } };
+export const defaults = () => {
+  const d = factory(), mine = myDefaults();
+  if (mine) for (const [k] of F) if (k in mine) d[k] = mine[k];
+  return d;
+};
 const SECTIONS = ['Essentials', 'Blade', 'Handle', 'Imprint', 'Stamp', 'Picture'];
 
 /* =====================================================================
@@ -190,14 +198,14 @@ export function build(s, image) {
     const wallTop = s.bladeH - taperH;
     cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi && sd[p] <= wo), M, s.baseH, wallTop, cx, cy, s.detail));
     if (taperH > 0) {
-      const steps = Math.max(3, Math.round(taperH / 0.25)), tip = Math.min(s.tipT, t);
-      // the cutting edge stays on the outline (or the wall's middle when it tapers on both sides)
-      const edge = s.symmetric ? (wi + wo) / 2 : s.bladeAt === 'out' ? wi : s.bladeAt === 'mid' ? 0 : wo;
+      // fine steps (0.1 mm, finer than a print layer) so the slope reads smooth
+      const steps = Math.min(30, Math.max(4, Math.round(taperH / 0.1))), tip = Math.min(s.tipT, t);
+      // the inner face (the one that shapes the cookie) runs straight up to the edge and the slope is on the
+      // outside; "both sides" keeps the edge in the middle of the wall
+      const mid = (wi + wo) / 2;
       for (let i = 0; i < steps; i++) {
         const f = (i + 1) / steps, width = t + (tip - t) * f;
-        let a, b;
-        if (s.symmetric) { a = edge - width / 2; b = edge + width / 2; }
-        else if (edge === wo) { a = wo - width; b = wo; } else { a = wi; b = wi + width; }
+        const [a, b] = s.symmetric ? [mid - width / 2, mid + width / 2] : [wi, wi + width];
         cutterGeos.push(extrudeMask(band(n, p => sd[p] >= a && sd[p] <= b), M, wallTop + taperH * i / steps, wallTop + taperH * (i + 1) / steps, cx, cy, s.detail));
       }
     }
@@ -308,7 +316,10 @@ function renderPanel() {
     const fields = F.filter(f => f[4] === sec && vis(f));
     if (!fields.length) return '';
     return `<details class="cksec" ${sec === 'Essentials' || sec === 'Blade' || openSecs.has(sec) ? 'open' : ''} data-sec="${sec}"><summary>${sec}</summary>${fields.map(field).join('')}</details>`;
-  }).join('') + `<p class="muted small">${esc(KINDS[s.kind].hint)}.</p>`;
+  }).join('') + `<p class="muted small">${esc(KINDS[s.kind].hint)}.</p>
+    <div class="ckdefaults"><button type="button" class="btn small" data-ckact="save" title="New cookie designs start with these settings">Save as my default</button>
+      <button type="button" class="btn small" data-ckact="reset" title="Put back your default settings (the picture stays)">Reset to my default</button>
+      ${myDefaults() ? `<button type="button" class="hib small" data-ckact="factory" title="Forget your default and use the built-in settings">Use built-in settings</button>` : ''}</div>`;
   $$('[data-k]', box).forEach(el => {
     const k = el.dataset.k;
     const set = () => { s[k] = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : +el.value; const out = el.parentElement.querySelector('output'); if (out) out.textContent = el.value; };
@@ -316,6 +327,18 @@ function renderPanel() {
     el.addEventListener('change', () => { set(); changed(true); if (el.type !== 'range') renderPanel(); });
     el.addEventListener('keydown', e => e.stopPropagation());
   });
+  $$('[data-ckact]', box).forEach(b => b.addEventListener('click', () => {
+    const keep = { src: s.src, shape: s.shape };
+    if (b.dataset.ckact === 'save') {
+      try { localStorage.setItem(MY_DEFAULTS, JSON.stringify(Object.fromEntries(F.map(([k]) => [k, s[k]])))); H.toast('Saved: new cookie designs start with these settings'); }
+      catch { H.toast('Could not save the default in this browser', 'error'); }
+      renderPanel(); return;
+    }
+    if (b.dataset.ckact === 'factory') { try { localStorage.removeItem(MY_DEFAULTS); } catch { } }
+    s = { ...defaults(), ...keep };
+    H.toast(b.dataset.ckact === 'factory' ? 'Built-in settings back' : 'Your default settings are back');
+    renderPanel(); changed(true);
+  }));
   $$('details.cksec', box).forEach(d => d.addEventListener('toggle', () => { d.open ? openSecs.add(d.dataset.sec) : openSecs.delete(d.dataset.sec); }));
   $$('#cookieShapes [data-shape]').forEach(b => b.classList.toggle('on', s.src === 'shape' && b.dataset.shape === s.shape));
 }

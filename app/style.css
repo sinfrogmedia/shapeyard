@@ -601,3 +601,36 @@ body.mobile #cadPane #cadView { grid-row: 1; }
 .cpickrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .cpickrow b { color: var(--muted); font-weight: 600; font-size: 12px; margin-right: auto; }
 .cpick.set .cpickrow b { color: var(--gold); }
+
+/* ---- sketch editor (over the CAD 3D view) ---- */
+.skedit { position: absolute; inset: 0; z-index: 5; background: #1b2028; display: flex; flex-direction: column; }
+.sktop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; background: var(--panel); border-bottom: 2px solid var(--border); }
+.sktop > b { margin-right: 6px; font-size: 12.5px; }
+.sktools, .skrules, .skend { display: flex; flex-wrap: wrap; gap: 3px; }
+.skend { margin-left: auto; }
+.skrules { padding-left: 6px; border-left: 2px solid var(--border); }
+.sksvg { flex: 1; min-height: 0; width: 100%; touch-action: none; cursor: crosshair; user-select: none; }
+.sksvg .g1 { stroke: #262d38; stroke-width: 1; }
+.sksvg .g2 { stroke: #313a48; stroke-width: 1; }
+.sksvg .ax { stroke: #a8434a; stroke-width: 1.2; }
+.sksvg .ay { stroke: #3f8a52; stroke-width: 1.2; }
+.sksvg .ent { stroke-width: 2.2; }
+.sksvg .ent.cs { stroke-dasharray: 6 4; stroke-width: 1.4; opacity: .8; }
+.sksvg .tmp { stroke: #ff8f86; stroke-width: 1.6; stroke-dasharray: 4 3; fill: none; }
+.sksvg .tlab { fill: #ffd9d5; font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+.sksvg .pt { fill: #7cc4ff; stroke: #1b2028; stroke-width: 1.5; }
+.sksvg .pt.origin { fill: #ffc94a; }
+.sksvg .pt.on { fill: #ffc94a; }
+.sksvg .pt.hv { fill: #ff8f86; }
+.sksvg .dimln { stroke: #c9b37a; stroke-width: 1; }
+.sksvg .dim rect { fill: #2a2f38; stroke: #c9b37a; stroke-width: 1; }
+.sksvg .dim text { fill: #ffe7a8; font-size: 12px; text-anchor: middle; font-family: ui-monospace, Consolas, monospace; cursor: pointer; }
+.sksvg .badge rect { fill: #2a3a52; stroke: #7cc4ff; stroke-width: 1; }
+.sksvg .badge text { fill: #cfe8ff; font-size: 9px; text-anchor: middle; font-weight: 700; }
+.sksvg .on rect, .sksvg .dimln.on { stroke: #ffc94a; }
+.sksvg .bad rect, .sksvg .dimln.bad { stroke: #ff6b6b; }
+.sksvg .bad text { fill: #ff9d9d; }
+.skstat { padding: 6px 10px; background: rgba(18, 34, 59, .92); font-size: 12px; line-height: 1.4; border-top: 2px solid var(--border); }
+.skstat .bad { color: var(--warn); }
+.skstat .ok { color: var(--ok); }
+.skin { position: absolute; width: 130px; padding: 4px 6px; background: var(--panel2); color: var(--text); border: 2px solid var(--gold); border-radius: 7px; font: inherit; font-family: ui-monospace, Consolas, monospace; z-index: 2; }

@@ -58,8 +58,29 @@ function resolveEdges(body, picks) {
 }
 
 /** One flat outline, centred on (0,0) of its sketch plane. */
+/** A closed loop from a sketch: a circle, or lines and arcs end to end. */
+function loopDrawing(l) {
+  if (l.circle) { const [cx, cy, r] = l.circle; return R.drawCircle(pos(r)).translate(cx, cy); }
+  let pen = R.draw(l.segs[0].a);
+  l.segs.forEach((s, i) => {
+    if (i === l.segs.length - 1 && s.t === 'l') return; // close() draws the last straight line
+    pen = s.t === 'a' ? pen.threePointsArcTo(s.b, s.m) : pen.lineTo(s.b);
+  });
+  return pen.close();
+}
+
 function outline(f) {
   switch (f.profile) {
+    case 'sketch': {
+      if (!f.regions?.length) throw new Error('the sketch has no closed outline');
+      let all = null;
+      for (const rg of f.regions) {
+        let d = loopDrawing(rg.outer);
+        for (const h of rg.holes) d = d.cut(loopDrawing(h));
+        all = all ? all.fuse(d) : d;
+      }
+      return all;
+    }
     case 'circle': return R.drawCircle(pos(f.dia) / 2);
     case 'polygon': return R.drawPolysides(pos(f.dia) / 2, Math.max(3, Math.round(f.sides || 6)));
     case 'slot': { const L = pos(f.len), W = pos(f.w); return R.drawRoundedRectangle(Math.max(L, W + 0.02), W, W / 2 - 0.005); }

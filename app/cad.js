@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import * as PM from './param.js?v=__BUILD__';
+import * as SK from './sketch.js?v=__BUILD__';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -30,7 +31,8 @@ export const KINDS = {
       OPSEL,
       ['plane', 'Sketch on', 'top', 'sel:top=Top (pulls up)|front=Front (pulls toward you)|right=Right side (pulls right)|face=A face I click (pulls out of it, cuts into it)'],
       ['face', 'Face', null, 'face', f => f.plane === 'face'],
-      ['profile', 'Outline', 'rect', 'sel:rect=Rectangle|circle=Circle|polygon=Polygon|slot=Slot|points=Points (any shape)'],
+      ['profile', 'Outline', 'rect', 'sel:sketch=My sketch (draw it)|rect=Rectangle|circle=Circle|polygon=Polygon|slot=Slot|points=Points (typed in)'],
+      ['sketch', 'Sketch', null, 'sketch', f => f.profile === 'sketch'],
       ['w', 'Width', '40', 'num', f => isRect(f) || f.profile === 'slot'], ['d', 'Depth', '30', 'num', isRect],
       ['r', 'Corner radius', '0', 'num', isRect],
       ['dia', 'Diameter', '20', 'num', f => f.profile === 'circle' || f.profile === 'polygon'],
@@ -120,6 +122,9 @@ function evaluate(doc) {
             if (xy.length !== 2) throw new Error(`point ${i + 1} needs two numbers`);
             try { return xy.map(v => PM.evalExpr(v, values)); } catch (e) { throw new Error(`point ${i + 1}: ${e.message}`); }
           });
+        } else if (type === 'sketch') {
+          n[k] = null;
+          if (!show || show(ft.f)) n.regions = SK.evaluateSketch(raw, values).regions;
         } else if (PICK_TYPES.has(type)) n[k] = show && !show(ft.f) ? null : raw;
         else n[k] = raw;
       }
@@ -248,6 +253,11 @@ function renderEditor() {
       return `<label class="cf"><span>${label}</span><select data-fk="${k}">${opts}</select></label>`;
     }
     if (type === 'pts') return `<label class="cf wide"><span>${label}</span><textarea data-fk="${k}" rows="3" spellcheck="false">${esc(v)}</textarea></label>`;
+    if (type === 'sketch') {
+      return `<div class="cf wide cpick ${v?.ents?.length ? 'set' : ''}"><span>${label}</span><div class="cpickrow">
+        <b>${esc(SK.describe(v, evalCache?.values || {}))}</b>
+        <button type="button" class="btn small accent" data-sketch="${k}">${v?.ents?.length ? 'Edit sketch' : 'Draw sketch'}</button></div></div>`;
+    }
     if (PICK_TYPES.has(type)) {
       const n = type === 'face' ? (v?.p ? 1 : 0) : (v?.length || 0);
       const what = type === 'edges' ? 'edge' : 'face';
@@ -275,6 +285,7 @@ function renderEditor() {
       // a choice that needs clicks on the model: start clicking straight away
       const need = KINDS[ft.kind].fields.find(([pk, , , type, show]) => PICK_TYPES.has(type) && (!show || show(ft.f)) && !(type === 'face' ? ft.f[pk]?.p : ft.f[pk]?.length));
       if (need) startPick(ft.id, need[0], need[3]);
+      else if (k === 'profile' && x.value === 'sketch' && !ft.f.sketch?.ents?.length) openSketch(ft, 'sketch');
     });
     else {
       x.addEventListener('input', () => { ft.f[k] = x.value; rebuild(); });
@@ -285,6 +296,7 @@ function renderEditor() {
     if (pick && pick.ft === ft.id && pick.key === b.dataset.pick) endPick(); else startPick(ft.id, b.dataset.pick, b.dataset.ptype);
   }));
   $$('[data-pclear]', box).forEach(b => b.addEventListener('click', () => { ft.f[b.dataset.pclear] = []; changed(); renderEditor(); }));
+  $$('[data-sketch]', box).forEach(b => b.addEventListener('click', () => openSketch(ft, b.dataset.sketch)));
   const move = d => { const j = i + d; if (j < 0 || j >= doc.features.length) return; [doc.features[i], doc.features[j]] = [doc.features[j], doc.features[i]]; changed(); renderEditor(); };
   $('[data-fup]', box).onclick = () => move(-1);
   $('[data-fdown]', box).onclick = () => move(1);
@@ -515,6 +527,21 @@ function fit() {
   needs = true;
 }
 function viewFrom(d) { const dist = camera.position.distanceTo(orbit.target); camera.position.copy(orbit.target).addScaledVector(new THREE.Vector3(...d).normalize(), dist); needs = true; }
+
+/* --- sketches --- */
+let sketchOpen = null;
+function openSketch(ft, key) {
+  if (sketchOpen) return;
+  endPick(false);
+  const planeName = { top: 'the top plane (seen from above)', front: 'the front plane (seen from the front)', right: 'the right plane (seen from the right)', face: 'the clicked face (its middle is the origin)' }[ft.f.plane] || 'the top plane';
+  sketchOpen = SK.openEditor($('#cadView'), ft.f.sketch, {
+    values: evaluate(doc).values,
+    title: `${ft.name}: sketch on ${planeName}`,
+    toast: (m, k) => H.toast(m, k),
+    onDone: s => { sketchOpen = null; ft.f.sketch = s; changed({ now: true }); renderEditor(); },
+    onCancel: () => { sketchOpen = null; renderEditor(); },
+  });
+}
 
 /* --- actions --- */
 function addFeature(kind) {

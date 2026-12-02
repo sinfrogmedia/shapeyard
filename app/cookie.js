@@ -246,31 +246,24 @@ function outlinePolys(M, ox, oy, detail) {
   return polys;
 }
 
-/** A blade with a smooth sloped cutting edge, as ONE closed mesh. Across the wall the top of the blade is a height
- *  map: flat on the tip, then falling in a straight line to the outer face. Four exact offsets of the outline
- *  (inner face, the tip's two edges, outer face) are the only corners, and every face uses the same ones, so there
- *  are no seams: bottom, outer face, slope, flat tip, (inner slope), inner face.
- *  b: { polys, wi, wo, tip, symmetric, z0 (wall starts), zt (slope starts), z1 (tip) } */
-function bladeManifold(W, b) {
+/** A smooth solid made from exact offsets of the outline, as ONE closed mesh with no seams. Across the band its top
+ *  is a height map given by `rings`: [{ d (offset from the outline, inner to outer), z (top height there) }];
+ *  it stands on zb. Faces: the bottom, the inner face (first ring), the top strips between neighbouring rings,
+ *  and the outer face (last ring). Used for blades (flat tip, straight slope) and rounded handles (a quarter circle). */
+function profileManifold(W, polys, rings, zb) {
   const { CrossSection, Manifold, Mesh } = W;
-  const base = new CrossSection(b.polys, 'EvenOdd');
-  const ring = d => { const c = base.offset(d, 'Round', 2, 96), s2 = c.simplify(0.01); c.delete(); const loops = s2.toPolygons().filter(p => p.length >= 3); s2.delete(); return loops; };
-  const mid = (b.wi + b.wo) / 2;
-  const [ta, tb] = b.symmetric ? [mid - b.tip / 2, mid + b.tip / 2] : [b.wi, b.wi + b.tip];
-  const R = { cin: ring(b.wi), cout: ring(b.wo), tipB: ring(tb) };
-  if (b.symmetric) R.tipA = ring(ta);
+  const base = new CrossSection(polys, 'EvenOdd');
+  const R = rings.map(r => { const c = base.offset(r.d, 'Round', 2, 96), s2 = c.simplify(0.01); c.delete(); const loops = s2.toPolygons().filter(p => p.length >= 3); s2.delete(); return loops; });
   base.delete();
-  const name = n => (n === 'tipA' && !b.symmetric ? 'cin' : n); // without a both-sides taper the tip starts at the inner face
   const verts = [], tris = [], cache = new Map();
-  const at = (n, z) => { n = name(n); const k = n + '@' + z; if (!cache.has(k)) cache.set(k, R[n].map(loop => loop.map(([x, y]) => { verts.push(x, y, z); return verts.length / 3 - 1; }))); return cache.get(k); };
+  const at = (n, z) => { const k = n + '@' + z; if (!cache.has(k)) cache.set(k, R[n].map(loop => loop.map(([x, y]) => { verts.push(x, y, z); return verts.length / 3 - 1; }))); return cache.get(k); };
   const area = p => p.reduce((a, q, i) => { const r = p[(i + 1) % p.length]; return a + q[0] * r[1] - r[0] * q[1]; }, 0) / 2;
   const inside = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c; } return c; };
-  /** Fill the ring-shaped area between two offsets (outer one at zo, inner one at zi): flat, or a slope when the heights differ. */
-  /** A slope between two offsets as even strips: walk along both edges together, always joining a point on one
-   *  to a point on the other, so every triangle spans the slope (no flat dips). Needs each loop of one offset to
+  /** The top between two neighbouring rings as even strips: walk along both edges together, always joining a point
+   *  on one to a point on the other, so every triangle spans the band (no flat dips). Needs each loop of one ring to
    *  have a partner in the other; returns false when it hasn't (then the general fill is used). */
-  const strips = (outerN, zo, innerN, zi) => {
-    const O = R[name(outerN)], I = R[name(innerN)];
+  const strips = (o, zo, i, zi) => {
+    const O = R[o], I = R[i];
     if (O.length !== I.length) return false;
     const d2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2;
     const used = new Set(), pairs = [];
@@ -284,45 +277,42 @@ function bladeManifold(W, b) {
       if (best < 0) return false;
       used.add(best); pairs.push([best, li]);
     }
-    const oi = at(outerN, zo), ii = at(innerN, zi), out = [];
+    const oi = at(o, zo), ii = at(i, zi);
     for (const [lo, li] of pairs) {
       const A = O[lo], B = I[li], ia = oi[lo], ib = ii[li], n = A.length, m = B.length;
-      // start on the inner loop's point nearest the outer loop's first point
       let j0 = 0, bd = Infinity; B.forEach((q, j) => { const d = d2(A[0], q); if (d < bd) { bd = d; j0 = j; } });
-      let i = 0, j = 0;
-      while (i < n || j < m) {
-        const a = A[i % n], a1 = A[(i + 1) % n], b = B[(j0 + j) % m], b1 = B[(j0 + j + 1) % m];
-        const stepA = j >= m || (i < n && d2(a1, b) <= d2(a, b1));
-        const tri = stepA ? [[a, ia[i % n]], [a1, ia[(i + 1) % n]], [b, ib[(j0 + j) % m]]] : [[a, ia[i % n]], [b1, ib[(j0 + j + 1) % m]], [b, ib[(j0 + j) % m]]];
-        out.push(tri);
-        if (stepA) i++; else j++;
+      let a = 0, b = 0;
+      while (a < n || b < m) {
+        const stepA = b >= m || (a < n && d2(A[(a + 1) % n], B[(j0 + b) % m]) <= d2(A[a % n], B[(j0 + b + 1) % m]));
+        // the band is left of the outer loop and right of the inner one, so this order faces up
+        if (stepA) { tris.push(ia[a % n], ia[(a + 1) % n], ib[(j0 + b) % m]); a++; }
+        else { tris.push(ia[a % n], ib[(j0 + b + 1) % m], ib[(j0 + b) % m]); b++; }
       }
     }
-    // the band is always on the left of the outer loop and on the right of the inner one (outer loops run
-    // anticlockwise, holes clockwise), so this order already faces up, even for perfectly flat-looking triangles
-    for (const [[, P], [, Q], [, Rr]] of out) tris.push(P, Q, Rr);
     return true;
   };
-  const region = (outerN, zo, innerN, zi, up) => {
-    if (zo !== zi && up && strips(outerN, zo, innerN, zi)) return;
+  /** The general fill of the band between ring o (at zo) and ring i (at zi), facing up or down. */
+  const region = (o, zo, i, zi, up) => {
+    if (up && strips(o, zo, i, zi)) return;
     const contours = [];
-    R[name(outerN)].forEach((loop, i) => contours.push({ pts: loop, idx: at(outerN, zo)[i] }));
-    R[name(innerN)].forEach((loop, i) => contours.push({ pts: loop.slice().reverse(), idx: at(innerN, zi)[i].slice().reverse() }));
+    R[o].forEach((loop, k) => contours.push({ pts: loop, idx: at(o, zo)[k] }));
+    R[i].forEach((loop, k) => contours.push({ pts: loop.slice().reverse(), idx: at(i, zi)[k].slice().reverse() }));
     const outs = contours.filter(c => area(c.pts) > 0).map(c => ({ ...c, a: area(c.pts), holes: [] })).sort((p, q) => p.a - q.a);
-    for (const h of contours.filter(c => area(c.pts) <= 0)) outs.find(o => inside(h.pts[0], o.pts))?.holes.push(h);
-    for (const o of outs) {
+    for (const h of contours.filter(c => area(c.pts) <= 0)) outs.find(ot => inside(h.pts[0], ot.pts))?.holes.push(h);
+    for (const ot of outs) {
       const v2 = p => p.map(([x, y]) => new THREE.Vector2(x, y));
-      const faces = THREE.ShapeUtils.triangulateShape(v2(o.pts), o.holes.map(h => v2(h.pts)));
-      const all = [...o.idx, ...o.holes.flatMap(h => h.idx)], pts = [...o.pts, ...o.holes.flatMap(h => h.pts)];
+      const faces = THREE.ShapeUtils.triangulateShape(v2(ot.pts), ot.holes.map(h => v2(h.pts)));
+      const all = [...ot.idx, ...ot.holes.flatMap(h => h.idx)], pts = [...ot.pts, ...ot.holes.flatMap(h => h.pts)];
       for (const [a, b2, c] of faces) {
         const cz = (pts[b2][0] - pts[a][0]) * (pts[c][1] - pts[a][1]) - (pts[b2][1] - pts[a][1]) * (pts[c][0] - pts[a][0]);
         if ((cz > 0) === up) tris.push(all[a], all[b2], all[c]); else tris.push(all[a], all[c], all[b2]);
       }
     }
   };
-  /** A vertical face along every loop of an offset. Material on the loop's left (outer face) or right (inner face). */
-  const wall = (n, zb, zt2, outerFace) => {
-    const bot = at(n, zb), top = at(n, zt2);
+  /** A vertical face along every loop of a ring. Material on the loop's left (outer face) or right (inner face). */
+  const wall = (n, z0, z1, outerFace) => {
+    if (z1 - z0 < 1e-6) return;
+    const bot = at(n, z0), top = at(n, z1);
     bot.forEach((B, li) => {
       const T = top[li], m = B.length;
       for (let i = 0; i < m; i++) {
@@ -331,18 +321,43 @@ function bladeManifold(W, b) {
       }
     });
   };
-  region('cout', b.z0, 'cin', b.z0, false);                 // bottom
-  wall('cout', b.z0, b.zt, true);                           // outer face, up to where the slope starts
-  region('cout', b.zt, 'tipB', b.z1, true);                 // the slope
-  region('tipB', b.z1, 'tipA', b.z1, true);                 // the flat tip
-  if (b.symmetric) { region('tipA', b.z1, 'cin', b.zt, true); wall('cin', b.z0, b.zt, false); }
-  else wall('cin', b.z0, b.z1, false);                      // the straight inner face
+  const last = rings.length - 1;
+  region(last, zb, 0, zb, false);                                   // bottom
+  wall(0, zb, rings[0].z, false);                                   // inner face
+  wall(last, zb, rings[last].z, true);                              // outer face
+  for (let k = 0; k < last; k++) region(k + 1, rings[k + 1].z, k, rings[k].z, true); // the top, ring to ring
   try {
     const m = new Manifold(new Mesh({ numProp: 3, vertProperties: new Float32Array(verts), triVerts: new Uint32Array(tris) }));
     const st = m.status?.();
-    if (st && st !== 'NoError') { console.warn('blade mesh not closed:', st); m.delete(); return null; }
+    if (st && st !== 'NoError') { console.warn('smooth solid not closed:', st); m.delete(); return null; }
     return m;
-  } catch (e) { console.warn('blade mesh', e); return null; }
+  } catch (e) { console.warn('smooth solid', e); return null; }
+}
+/** A blade with a smooth sloped cutting edge: flat on the tip, then a straight slope down to the outer face (and to
+ *  the inner face too when it tapers on both sides). b: { polys, wi, wo, tip, symmetric, z0, zt (slope starts), z1 } */
+function bladeManifold(W, b) {
+  const mid = (b.wi + b.wo) / 2;
+  const rings = b.symmetric
+    ? [{ d: b.wi, z: b.zt }, { d: mid - b.tip / 2, z: b.z1 }, { d: mid + b.tip / 2, z: b.z1 }, { d: b.wo, z: b.zt }]
+    : [{ d: b.wi, z: b.z1 }, { d: b.wi + b.tip, z: b.z1 }, { d: b.wo, z: b.zt }];
+  return profileManifold(W, b.polys, rings, b.z0);
+}
+/** The handle (flange) with its outer top edge rounded as a smooth quarter circle. h: { polys, din, dout, H, r } */
+function roundHandleManifold(W, h) {
+  const rings = [{ d: h.din, z: h.H }], steps = 10;
+  for (let k = 0; k <= steps; k++) {
+    const a = k / steps * Math.PI / 2;
+    rings.push({ d: h.dout - h.r + h.r * Math.sin(a), z: h.H - h.r + h.r * Math.cos(a) });
+  }
+  return profileManifold(W, h.polys, rings, 0);
+}
+
+/** If the rounded handle can't be made, a plain flat one. */
+function plainHandle(W, h) {
+  const base = new W.CrossSection(h.polys, 'EvenOdd'), a = base.offset(h.dout, 'Round', 2, 96), c = base.offset(h.din, 'Round', 2, 96), ring = a.subtract(c);
+  const m = ring.extrude(h.H);
+  [base, a, c, ring].forEach(x => x.delete());
+  return m;
 }
 /** If the smooth blade can't be made (very fiddly outlines), a plain straight wall to the full height instead. */
 function plainBlade(W, b) {
@@ -359,7 +374,7 @@ async function solidify(part) {
   if (!part) return null;
   const geos = part.geos || [];
   let out = null;
-  if (part.layers?.length || part.cyls?.length || part.blades?.length) {
+  if (part.layers?.length || part.cyls?.length || part.blades?.length || part.handles?.length) {
     const { CrossSection, Manifold } = await manifold();
     const solids = [];
     for (const l of part.layers || []) {
@@ -368,6 +383,7 @@ async function solidify(part) {
     }
     for (const c of part.cyls || []) solids.push(Manifold.cylinder(c.h, c.r1, c.r2, 64).translate([c.x || 0, c.y || 0, 0]));
     for (const b of part.blades || []) { const W = await manifold(); solids.push(bladeManifold(W, b) || plainBlade(W, b)); }
+    for (const h of part.handles || []) { const W = await manifold(); solids.push(roundHandleManifold(W, h) || plainHandle(W, h)); }
     const all = solids.length === 1 ? solids[0] : Manifold.union(solids);
     const mesh = all.getMesh();
     const g = new THREE.BufferGeometry();
@@ -404,13 +420,10 @@ function buildOne(M, s) {
     const smoothBlade = s.kind !== 'cakepop' && (s.fondant || s.sharp) && !s.extraBlade;
     const inEdge = s.extraBlade ? wi - s.extraGap - t : smoothBlade ? wi - 0.3 : wi;
     if (s.roundEdge && flange > 0.6) {
-      // round the handle's top outer edge so it is kind to the hand (it prints fine: it only steps inwards)
-      const r = Math.min(s.baseH * 0.8, flange, 2), body = s.baseH - r, steps = Math.max(3, Math.round(r / 0.2));
-      cutterGeos.push(extrudeMask(band(n, p => sd[p] >= inEdge && sd[p] <= wo + flange), M, 0, body, cx, cy, s.detail));
-      for (let i = 0; i < steps; i++) {
-        const dz = r * (i + 1) / steps, inset = r - Math.sqrt(Math.max(0, r * r - dz * dz));
-        cutterGeos.push(extrudeMask(band(n, p => sd[p] >= inEdge && sd[p] <= wo + flange - inset), M, body + r * i / steps, body + r * (i + 1) / steps, cx, cy, s.detail));
-      }
+      // round the handle's top outer edge so it is kind to the hand: a smooth quarter circle, built like the blades
+      // (it prints fine: it only curves inwards). The radius leaves a flat strip of at least 0.3 mm inside it.
+      const r = Math.min(s.baseH * 0.8, flange, 2, Math.max(0.2, wo + flange - inEdge - 0.3));
+      cutterGeos.push({ handles: [{ polys: outlinePolys(M, cx, cy, s.detail), din: inEdge, dout: wo + flange, H: s.baseH, r }] });
     } else cutterGeos.push(extrudeMask(band(n, p => sd[p] >= inEdge && sd[p] <= wo + flange), M, 0, s.baseH, cx, cy, s.detail));
     if (s.extraBlade) cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi - s.extraGap - t && sd[p] <= wi - s.extraGap), M, s.baseH, s.bladeH - s.extraDrop, cx, cy, s.detail));
     // a cake pop mold has a slot in its wall, at the bottom of the outline, for the stick
@@ -550,7 +563,9 @@ function decorations(M, s, sd, wo) {
       });
       const cum = [0]; for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot(pts[i % n][0] - pts[i - 1][0], pts[i % n][1] - pts[i - 1][1]));
       const total = cum[n], at = L => { L = ((L % total) + total) % total; let i = 1; while (cum[i] < L) i++; const a = pts[i - 1], b = pts[i % n], f = (L - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); return [[a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], Math.atan2(b[1] - a[1], b[0] - a[0])]; };
-      const px = Math.min(s.textSize, flange * 0.95) / res;
+      let px = Math.min(s.textSize, flange * 0.95) / res;
+      // long text: shrink it to go round the outline at most once, so it never runs over itself
+      { const mc = document.createElement('canvas').getContext('2d'); mc.font = fontCss(s, px); const len = [...String(s.wallText)].reduce((a, c) => a + mc.measureText(c).width + px * 0.08, 0); if (len > total * 0.95) px *= total * 0.95 / len; }
       out.text = onHandle(canvasMask(M, g => {
         g.font = fontCss(s, px); g.textBaseline = 'middle';
         const chars = [...String(s.wallText)], widths = chars.map(c => g.measureText(c).width), gap = px * 0.08;
@@ -573,21 +588,44 @@ function decorations(M, s, sd, wo) {
     let r = 0; for (let k = 0; k < Math.max(M.w, M.h); k++) { const x = Math.round(cxp + dx * k), y = Math.round(cyp + dy * k); if (x < 0 || y < 0 || x >= M.w || y >= M.h) break; if (M.sil[x + y * M.w]) r = k; }
     const px = s.plateFont / res, padH = 2 / res, padV = 1.4 / res;
     const lines = String(s.plateText).split('\n').slice(0, 3);
-    let plateMask = null, textMask = null;
-    const draw = (g, what) => {
-      g.font = fontCss(s, px);
-      const tw = Math.max(...lines.map(l => g.measureText(l).width)), ph = lines.length * px * 1.15 + padV * 2, pw = tw + padH * 2;
-      const dist = r + (wo + flange) / res + ph / 2 - Math.min(flange, 2) / res; // overlap the handle a little so it holds
-      let rot = th - Math.PI / 2; while (rot > Math.PI) rot -= 2 * Math.PI; while (rot < -Math.PI) rot += 2 * Math.PI;
-      if (Math.abs(rot) > Math.PI / 2) rot += Math.PI; // keep the words the right way up
-      g.translate(cxp + dx * dist, cyp + dy * dist); g.rotate(rot);
-      if (what === 'plate') { const rr = Math.min(ph / 2, 1.5 / res); g.beginPath(); g.roundRect(-pw / 2, -ph / 2, pw, ph, rr); g.fill(); }
-      else { g.textAlign = 'center'; g.textBaseline = 'middle'; lines.forEach((l, i) => g.fillText(l, 0, (i - (lines.length - 1) / 2) * px * 1.15)); }
+    // where it attaches: the point of the outline in that direction, and the outline's direction there, so a long
+    // plate runs along the edge instead of sticking across the cookie
+    const ex = cxp + dx * r, ey = cyp + dy * r;
+    let ux = -dy, uy = dx;                                         // fallback: square to the ray
+    const path = outlinePath(M);
+    if (path) {
+      let bi = 0, bd = Infinity; path.forEach((q, i) => { const d = (q[0] - ex) ** 2 + (q[1] - ey) ** 2; if (d < bd) { bd = d; bi = i; } });
+      const k = Math.max(2, Math.round(3 / res)), a = path[(bi - k + path.length) % path.length], b = path[(bi + k) % path.length];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; ux = (b[0] - a[0]) / l; uy = (b[1] - a[1]) / l;
+    }
+    let vx = uy, vy = -ux;                                         // outward: away from the shape
+    if (M.sil[Math.round(ex + vx * 4) + Math.round(ey + vy * 4) * M.w]) { vx = -vx; vy = -vy; }
+    let rot = Math.atan2(uy, ux);
+    if (Math.abs(rot) > Math.PI / 2) rot += rot > 0 ? -Math.PI : Math.PI; // keep the words the right way up
+    const sgn = Math.sign(-Math.sin(rot) * vx + Math.cos(rot) * vy) || 1;  // which way local y points: outward or in
+    const measure = document.createElement('canvas').getContext('2d'); measure.font = fontCss(s, px);
+    const tw = Math.max(...lines.map(l => measure.measureText(l).width)), ph = lines.length * px * 1.15 + padV * 2, pw = tw + padH * 2;
+    const dist0 = (wo + flange) / res + ph / 2 - Math.min(flange, 2) / res; // overlap the handle a little so it holds
+    const draw = (g, what, dist) => {
+      g.translate(ex + vx * dist, ey + vy * dist); g.rotate(rot);
+      if (what === 'plate') {
+        // the plate, plus a fill back towards the handle when it had to move out, so it stays attached
+        const ext = dist - dist0, y0 = sgn > 0 ? -ph / 2 - ext : -ph / 2, rr = Math.min(ph / 2, 1.5 / res);
+        g.beginPath(); g.roundRect(-pw / 2, y0, pw, ph + ext, rr); g.fill();
+      } else { g.font = fontCss(s, px); g.textAlign = 'center'; g.textBaseline = 'middle'; lines.forEach((l, i) => g.fillText(l, 0, (i - (lines.length - 1) / 2) * px * 1.15)); }
     };
-    plateMask = canvasMask(M, g => draw(g, 'plate'));
-    textMask = canvasMask(M, g => draw(g, 'text'));
-    if (plateMask) out.plate = plateMask;
-    if (textMask) out.text = out.text ? out.text.map((v, i) => v | textMask[i]) : textMask;
+    // move it out until no letter lands on the wall or inside the cutter
+    let dist = dist0, textMask = null;
+    for (let tries = 0; tries < 80; tries++) {
+      textMask = canvasMask(M, g => draw(g, 'text', dist));
+      if (!textMask || !textMask.some((v, p) => v && sd[p] < wo + 0.3)) break;
+      dist += 0.5 / res;
+    }
+    const plateMask = canvasMask(M, g => draw(g, 'plate', dist));
+    // nothing of it reaches inside the cutter
+    const clip = m => { if (m) for (let p = 0; p < m.length; p++) if (sd[p] < wo - 0.05) m[p] = 0; return m; };
+    if (plateMask) out.plate = clip(plateMask);
+    if (textMask) { clip(textMask); out.text = out.text ? out.text.map((v, i) => v | textMask[i]) : textMask; }
   }
   return out;
 }
@@ -777,7 +815,7 @@ export async function build(s, image) {
 }
 /** Gather the layers (and any ready meshes) of one part. */
 function merge(list) {
-  const out = { layers: [], geos: [], cyls: [], blades: [] };
+  const out = { layers: [], geos: [], cyls: [], blades: [], handles: [] };
   for (const x of list) if (x) for (const k of Object.keys(out)) out[k].push(...(x[k] || []));
   return Object.values(out).some(a => a.length) ? out : null;
 }

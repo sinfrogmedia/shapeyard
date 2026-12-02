@@ -266,7 +266,45 @@ function bladeManifold(W, b) {
   const area = p => p.reduce((a, q, i) => { const r = p[(i + 1) % p.length]; return a + q[0] * r[1] - r[0] * q[1]; }, 0) / 2;
   const inside = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c; } return c; };
   /** Fill the ring-shaped area between two offsets (outer one at zo, inner one at zi): flat, or a slope when the heights differ. */
+  /** A slope between two offsets as even strips: walk along both edges together, always joining a point on one
+   *  to a point on the other, so every triangle spans the slope (no flat dips). Needs each loop of one offset to
+   *  have a partner in the other; returns false when it hasn't (then the general fill is used). */
+  const strips = (outerN, zo, innerN, zi) => {
+    const O = R[name(outerN)], I = R[name(innerN)];
+    if (O.length !== I.length) return false;
+    const d2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2;
+    const used = new Set(), pairs = [];
+    for (let li = 0; li < I.length; li++) {
+      let best = -1, bd = Infinity;
+      for (let lo = 0; lo < O.length; lo++) {
+        if (used.has(lo) || Math.sign(area(O[lo])) !== Math.sign(area(I[li]))) continue;
+        const p = I[li][0]; let m = Infinity; for (const q of O[lo]) m = Math.min(m, d2(p, q));
+        if (m < bd) { bd = m; best = lo; }
+      }
+      if (best < 0) return false;
+      used.add(best); pairs.push([best, li]);
+    }
+    const oi = at(outerN, zo), ii = at(innerN, zi), out = [];
+    for (const [lo, li] of pairs) {
+      const A = O[lo], B = I[li], ia = oi[lo], ib = ii[li], n = A.length, m = B.length;
+      // start on the inner loop's point nearest the outer loop's first point
+      let j0 = 0, bd = Infinity; B.forEach((q, j) => { const d = d2(A[0], q); if (d < bd) { bd = d; j0 = j; } });
+      let i = 0, j = 0;
+      while (i < n || j < m) {
+        const a = A[i % n], a1 = A[(i + 1) % n], b = B[(j0 + j) % m], b1 = B[(j0 + j + 1) % m];
+        const stepA = j >= m || (i < n && d2(a1, b) <= d2(a, b1));
+        const tri = stepA ? [[a, ia[i % n]], [a1, ia[(i + 1) % n]], [b, ib[(j0 + j) % m]]] : [[a, ia[i % n]], [b1, ib[(j0 + j + 1) % m]], [b, ib[(j0 + j) % m]]];
+        out.push(tri);
+        if (stepA) i++; else j++;
+      }
+    }
+    // the band is always on the left of the outer loop and on the right of the inner one (outer loops run
+    // anticlockwise, holes clockwise), so this order already faces up, even for perfectly flat-looking triangles
+    for (const [[, P], [, Q], [, Rr]] of out) tris.push(P, Q, Rr);
+    return true;
+  };
   const region = (outerN, zo, innerN, zi, up) => {
+    if (zo !== zi && up && strips(outerN, zo, innerN, zi)) return;
     const contours = [];
     R[name(outerN)].forEach((loop, i) => contours.push({ pts: loop, idx: at(outerN, zo)[i] }));
     R[name(innerN)].forEach((loop, i) => contours.push({ pts: loop.slice().reverse(), idx: at(innerN, zi)[i].slice().reverse() }));

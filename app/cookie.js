@@ -335,6 +335,7 @@ function profileManifold(W, polys, rings, zb) {
 /** A blade with a smooth sloped cutting edge: flat on the tip, then a straight slope down to the outer face (and to
  *  the inner face too when it tapers on both sides). b: { polys, wi, wo, tip, symmetric, z0, zt (slope starts), z1 } */
 function bladeManifold(W, b) {
+  if (b.straight) return profileManifold(W, b.polys, [{ d: b.wi, z: b.z1 }, { d: b.wo, z: b.z1 }], b.z0); // a plain wall
   const mid = (b.wi + b.wo) / 2;
   const rings = b.symmetric
     ? [{ d: b.wi, z: b.zt }, { d: mid - b.tip / 2, z: b.z1 }, { d: mid + b.tip / 2, z: b.z1 }, { d: b.wo, z: b.zt }]
@@ -343,6 +344,7 @@ function bladeManifold(W, b) {
 }
 /** The handle (flange) with its outer top edge rounded as a smooth quarter circle. h: { polys, din, dout, H, r } */
 function roundHandleManifold(W, h) {
+  if (!(h.r > 0.01)) return profileManifold(W, h.polys, [{ d: h.din, z: h.H }, { d: h.dout, z: h.H }], 0); // a flat handle
   const rings = [{ d: h.din, z: h.H }], steps = 10;
   for (let k = 0; k <= steps; k++) {
     const a = k / steps * Math.PI / 2;
@@ -414,16 +416,18 @@ function buildOne(M, s) {
     // handle (flange) at the bottom: the wall plus the handle width outside it
     const flange = s.fondant ? Math.min(s.baseW, 1.5) : s.baseW; // a fondant blade has almost no flange
     // an extra blade further in shares the handle: the handle reaches in to it
-    // with the smooth blade (which starts halfway up inside the handle) the handle reaches 0.3 mm further in
-    // than the blade, on the handle side away from the dough: no two faces nearly touch (that leaves seams)
-    const smoothBlade = s.kind !== 'cakepop' && (s.fondant || s.sharp) && !s.extraBlade;
-    const inEdge = s.extraBlade ? wi - s.extraGap - t : smoothBlade ? wi - 0.3 : wi;
-    if (s.roundEdge && flange > 0.6) {
-      // round the handle's top outer edge so it is kind to the hand: a smooth quarter circle, built like the blades
-      // (it prints fine: it only curves inwards). The radius leaves a flat strip of at least 0.3 mm inside it.
-      const r = Math.min(s.baseH * 0.8, flange, 2, Math.max(0.2, wo + flange - inEdge - 0.3));
-      cutterGeos.push({ handles: [{ polys: outlinePolys(M, cx, cy, s.detail), din: inEdge, dout: wo + flange, H: s.baseH, r }] });
-    } else cutterGeos.push(extrudeMask(band(n, p => sd[p] >= inEdge && sd[p] <= wo + flange), M, 0, s.baseH, cx, cy, s.detail));
+    // Blade and handle are built from the same exact offsets of the outline (except a cake pop mold, whose wall
+    // has a slot), so where the blade's inner face runs down into the handle the two faces are exactly the same
+    // and join cleanly: no lip, so a stamp keeps its full gap
+    const exact = s.kind !== 'cakepop';
+    // the handle reaches in to an extra blade, or to a sandwich cutter's sealing ring, and holds it
+    const inEdge = s.extraBlade ? wi - s.extraGap - t : s.kind === 'sandwich' ? wi - s.crimpInset - s.crimpW : wi;
+    const polys = exact || s.roundEdge ? outlinePolys(M, cx, cy, s.detail) : null;
+    // the handle's top outer edge can be a smooth quarter circle, kind to the hand (it prints fine: it only curves
+    // inwards); the radius leaves a flat strip of at least 0.3 mm inside it
+    const r = s.roundEdge && flange > 0.6 ? Math.min(s.baseH * 0.8, flange, 2, Math.max(0.2, wo + flange - inEdge - 0.3)) : 0;
+    if (exact || r) cutterGeos.push({ handles: [{ polys, din: inEdge, dout: wo + flange, H: s.baseH, r }] });
+    else cutterGeos.push(extrudeMask(band(n, p => sd[p] >= inEdge && sd[p] <= wo + flange), M, 0, s.baseH, cx, cy, s.detail));
     if (s.extraBlade) cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi - s.extraGap - t && sd[p] <= wi - s.extraGap), M, s.baseH, s.bladeH - s.extraDrop, cx, cy, s.detail));
     // a cake pop mold has a slot in its wall, at the bottom of the outline, for the stick
     let slot = null;
@@ -439,10 +443,10 @@ function buildOne(M, s) {
     // (a fondant blade tapers over its whole height, for a thin delicate edge)
     const taperH = s.kind === 'cakepop' ? 0 : s.fondant ? s.bladeH - s.baseH - 0.4 : s.sharp ? Math.min(s.tipH, s.bladeH - s.baseH - 0.4) : 0;
     const wallTop = s.bladeH - taperH;
-    const smooth = taperH > 0 && !slot;
+    const smooth = exact && !slot;
     if (smooth) {
-      // the wall and its sloped edge as one smooth piece (built in solidify from exact offsets of the outline)
-      cutterGeos.push({ blades: [{ polys: outlinePolys(M, cx, cy, s.detail), wi, wo, tip: Math.min(s.tipT, t), symmetric: !!s.symmetric, z0: s.baseH / 2, zt: Math.max(wallTop, s.baseH + 0.05), z1: s.bladeH }] });
+      // the wall (and its sloped edge, if it has one) as one smooth piece, built in solidify from exact offsets
+      cutterGeos.push({ blades: [{ polys, wi, wo, tip: Math.min(s.tipT, t), symmetric: !!s.symmetric, straight: taperH <= 0, z0: s.baseH / 2, zt: Math.max(wallTop, s.baseH + 0.05), z1: s.bladeH }] });
     } else cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi && sd[p] <= wo && !(slot && slot[p])), M, s.baseH, wallTop, cx, cy, s.detail));
     if (taperH > 0 && !smooth) {
       // 0.2 mm steps, a print layer each, so the slope prints smooth
@@ -485,10 +489,9 @@ function buildOne(M, s) {
     if (s.kind === 'sandwich') {
       // the sealing ring: a blunt wall a little inside the blade and a little shorter, so it presses the two
       // layers together all the way round instead of cutting them
+      // (exact offsets like the blade; the handle already reaches in to it, which ties the two together)
       const a = wi - s.crimpInset - s.crimpW, b = wi - s.crimpInset;
-      cutterGeos.push(extrudeMask(band(n, p => sd[p] >= a && sd[p] <= b), M, s.baseH, s.bladeH - s.crimpDrop, cx, cy, s.detail));
-      // tie the ring to the handle with a plate between them
-      cutterGeos.push(extrudeMask(band(n, p => sd[p] >= a && sd[p] <= wo), M, 0, s.baseH, cx, cy, s.detail));
+      cutterGeos.push({ blades: [{ polys, wi: a, wo: b, straight: true, z0: s.baseH / 2, z1: s.bladeH - s.crimpDrop }] });
     }
     const deco = decorations(M, s, sd, wo);
     if (deco.plate) cutterGeos.push(extrudeMask(deco.plate, M, 0, s.baseH, cx, cy, s.detail));
@@ -857,10 +860,14 @@ export function hide() { if (root) root.hidden = true; }
 
 function changed(now = false) { touched = true; H?.onChange?.(); rebuild(now); }
 let timer = 0, building = false;
-let buildToken = 0;
+let buildToken = 0, busy = false, idleWaiters = [];
+const settle = () => { busy = false; idleWaiters.splice(0).forEach(f => f()); };
+/** Resolves once no build is waiting or running (so an export right after a change gets the new parts). */
+const whenIdle = () => (busy ? new Promise(r => idleWaiters.push(r)) : Promise.resolve());
 function rebuild(now) {
   clearTimeout(timer);
   if (s.src === 'image' && !image) { setStatus('Loading the picture…'); return; } // setDoc rebuilds once it has loaded
+  busy = true;
   timer = setTimeout(() => {
     const t0 = performance.now();
     setStatus('Working…');
@@ -876,6 +883,7 @@ function rebuild(now) {
         const sizes = parts.map(p => { p.geo.computeBoundingBox(); const z = p.geo.boundingBox.getSize(new THREE.Vector3()); return `${p.name}: ${z.x.toFixed(1)} × ${z.y.toFixed(1)} × ${z.z.toFixed(1)} mm`; });
         setStatus(sizes.join(' · ') + ` · ${Math.round(performance.now() - t0)} ms`);
       } catch (e) { console.error(e); setStatus('Could not make this: ' + e.message, true); }
+      if (my === buildToken) settle();
     }, 20);
   }, now ? 0 : 250);
 }
@@ -1035,4 +1043,7 @@ function fit() {
 /** A freshly drawn view of the parts, for the design's thumbnail. */
 export function thumbCanvas() { if (!renderer) return null; renderer.render(scene, camera); return renderer.domElement; }
 /** The parts as they are now, for the Export menu. */
-export function exportParts() { return parts.map((p, i) => ({ name: p.name, geo: p.geo, hex: '#' + COLOURS[i % COLOURS.length].toString(16).padStart(6, '0').toUpperCase() })); }
+/** The parts for the Export menu, after any build that's still on its way. */
+export async function exportParts() { await whenIdle(); return partList(); }
+export const partCount = () => parts.length;
+function partList() { return parts.map((p, i) => ({ name: p.name, geo: p.geo, hex: '#' + COLOURS[i % COLOURS.length].toString(16).padStart(6, '0').toUpperCase() })); }

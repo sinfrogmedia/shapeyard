@@ -3288,7 +3288,7 @@ function export3MF(onlySel) {
 /* --- Export in CAD and Cookie: the same menu exports what that workspace makes ---
    items: [{ name, geo (in mm, standing on z = 0), hex }] */
 async function workspaceItems() {
-  if (workspace === 'cookie') return CK.exportParts();
+  if (workspace === 'cookie') return await CK.exportParts();
   if (workspace === 'cad') { setCadStatus('Exporting…'); try { return (await cadMeshes()).map(x => ({ ...x, hex: '#9FB4CC' })); } finally { setCadStatus(''); } }
   return [];
 }
@@ -3611,7 +3611,7 @@ function captureThumb() {
 }
 /** What the designs list shows as the count: objects in Shapes, parts in Cookie, solids in CAD. */
 function designCount() {
-  if (state.type === 'cookie') return CK.exportParts().length;
+  if (state.type === 'cookie') return CK.partCount();
   if (state.type === 'cad') return state.cad ? 1 : 0;
   return state.objects.length;
 }
@@ -3685,7 +3685,7 @@ async function openDesign(id) {
   let d;
   try { d = await fetchDesign(id); } catch (e) { return toast(e.message, 'error'); }
   if (!d) return toast('Design not found', 'error');
-  if (id !== state.id) await saveNow();
+  if (id !== state.id) { await pullCad(); await saveNow(); } // the latest CAD changes go in before switching
   loadDesignData(d);
   if (serverMode) onServer.add(id);
   try { lsSet(lastKey(), id); } catch { }
@@ -3702,7 +3702,7 @@ const PROJECT_TYPES = {
 async function newDesign(type) {
   if (!PROJECT_TYPES[type]) { await openModal(); renderNewChooser(); return; }
   if (atLimit()) return toast(`You've used all ${account.designLimit} of your designs. Delete one in “Your designs” to start another.`, 'warn');
-  await saveNow();
+  await pullCad(); await saveNow();
   loadDesignData({ id: uid(), name: `Untitled ${PROJECT_TYPES[type].label.toLowerCase()} design`, type, objects: [], settings: { ...state.settings } });
   closeModal();
   if (type === 'shapes') setView('iso');
@@ -3789,7 +3789,7 @@ $('#designsGrid').addEventListener('click', async e => {
   }
 });
 async function openModal() {
-  await saveNow();
+  await pullCad(); await saveNow();
   if (serverMode) { try { await refreshRemoteList(); } catch (e) { toast(e.message, 'error'); } }
   renderDesigns(); $('#modal').classList.remove('hidden');
 }

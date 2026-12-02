@@ -33,7 +33,6 @@
     <input id="projectName" spellcheck="false" title="Design name">
     <span class="typebadge" id="typeBadge" data-type="shapes" title="This project's kind">Shapes</span>
     <!-- CAD mode only -->
-    <button type="button" class="btn accent small cadonly" id="cadSend" title="Put the solids from CAD into the shapes designer">Send to Shapes</button>
     <span id="cadStatus" class="muted small cadonly"></span>
     <div class="sep"></div>
     <button class="tb icon" data-cmd="undo" data-icon="undo" title="Undo (Ctrl+Z)"></button>
@@ -137,7 +136,7 @@
         <span class="muted small">or start from</span><div id="cookieShapes"></div></div>
       <div id="cookieView"><canvas id="cookieCanvas"></canvas><button type="button" class="btn small" id="cookieFit">Fit</button>
         <div class="cookiehint muted small">Drop or paste a picture here. Dark lines become imprints; the outline becomes the cutter.</div></div>
-      <div class="cookiebottom"><span id="cookieStatus" class="muted small"></span><button type="button" class="btn small" id="cookieSend" title="Put the parts into the shapes designer">Send to Shapes</button><button type="button" class="btn accent small" id="cookieStl">Download STL</button></div>
+      <div class="cookiebottom"><span id="cookieStatus" class="muted small"></span><span class="muted small">Export (top right) saves the parts as 3MF, STL or OBJ</span></div>
     </div>
   </section>
 

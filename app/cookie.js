@@ -4,7 +4,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import * as KC from './keychain.js?v=__BUILD__';
 import { openPictureEditor } from './cookieedit.js?v=__BUILD__';
 
@@ -958,8 +957,6 @@ function bindTop() {
   drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
   drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) useFile(f); });
   window.addEventListener('paste', e => { if (!root || root.hidden) return; const f = [...(e.clipboardData?.files || [])].find(x => x.type.startsWith('image/')); if (f) useFile(f); });
-  $('#cookieStl').onclick = download;
-  $('#cookieSend').onclick = sendToShapes;
   $('#cookieFit').onclick = fit;
   $('#cookieEdit').onclick = editPicture;
 }
@@ -1035,19 +1032,7 @@ function fit() {
   const dir = new THREE.Vector3(0.45, -0.8, 0.75).normalize();
   orbit.target.copy(c); camera.position.copy(c).addScaledVector(dir, r / Math.sin(camera.fov * Math.PI / 360) * 1.1); needs = true;
 }
-function download() {
-  if (!parts.length) return;
-  const g = new THREE.Group(); parts.forEach(p => g.add(new THREE.Mesh(p.geo)));
-  const data = new STLExporter().parse(g, { binary: true });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'model/stl' }));
-  a.download = ((H.name?.() || 'cookie') + ' ' + KINDS[s.kind].label).replace(/[^\w-]+/g, '-') + '.stl'; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-}
 /** A freshly drawn view of the parts, for the design's thumbnail. */
 export function thumbCanvas() { if (!renderer) return null; renderer.render(scene, camera); return renderer.domElement; }
 /** The parts as they are now, for the Export menu. */
 export function exportParts() { return parts.map((p, i) => ({ name: p.name, geo: p.geo, hex: '#' + COLOURS[i % COLOURS.length].toString(16).padStart(6, '0').toUpperCase() })); }
-function sendToShapes() {
-  if (!parts.length) return;
-  H.sendToShapes(parts.map(p => ({ name: p.name, geo: p.geo.clone() })));
-}

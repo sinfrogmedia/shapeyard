@@ -5384,7 +5384,7 @@ requestAnimationFrame(loop);
 
 /* =====================================================================
    CAD mode: SolidCraft (served at /cad/) in its editing embed. The design keeps SolidCraft's document as text
-   (state.cad); SolidCraft's own browser API moves it in and out. "Send to Shapes" turns its solids into parts.
+   (state.cad); SolidCraft's own browser API moves it in and out. Export saves its solids as 3MF, STL or OBJ.
    (var, not let: loadDesignData can run before this point and must find them.)
    ===================================================================== */
 var cadFrame = null, cadReady = null, cadLoadedFor = null, cadTimer = 0, cadBusy = false;
@@ -5471,12 +5471,6 @@ async function cadMeshes() {
   }
   return out;
 }
-async function cadToShapes() {
-  setCadStatus('Sending…');
-  const list = await cadMeshes().finally(() => setCadStatus(''));
-  if (!list.length) { toast('Nothing to send yet: make a solid in CAD first', 'error'); return; }
-  await partsToNewShapes(list.map(x => ({ name: x.name + ' (CAD)', geo: x.geo })), 'CAD');
-}
 
 /* --- Projects are one type each (Shapes, CAD, Cookie); the open project's type picks the workspace and the
    address (/, /cad, /cookie). (var: loadDesignData runs at start-up before this point.) --- */
@@ -5506,20 +5500,7 @@ CK.init({
   toast,
   name: () => state.name,
   onChange: () => scheduleSave(),
-  sendToShapes: list => partsToNewShapes(list, 'Cookie'),
 });
-/** Send to Shapes from CAD or Cookie: a new Shapes project holding those parts (this project stays as it is). */
-async function partsToNewShapes(list, from) {
-  if (!list.length) return;
-  if (atLimit()) return toast(`You've used all ${account.designLimit} of your designs. Delete one to make room for the Shapes copy.`, 'warn');
-  await saveNow();
-  const name = state.name;
-  loadDesignData({ id: uid(), name: `${name} (shapes)`, type: 'shapes', objects: [], settings: { ...state.settings } });
-  const added = list.map(p => addImported(p.geo, p.name, { batch: true, name: p.name })).filter(Boolean);
-  setSelection(added.map(o => o.id)); apply();
-  setTimeout(() => fitView(), 60);
-  toast(`New Shapes project "${name} (shapes)" with ${added.length} part${added.length > 1 ? 's' : ''} from ${from}. The ${from} project is in Your designs.`);
-}
 // start-up: open the project in its workspace. An address of /cad or /cookie that doesn't match the open project
 // starts a new project of that kind (a link straight to "make a cookie cutter").
 var wsReady = true;
@@ -5527,7 +5508,6 @@ var wsReady = true;
   const want = Object.keys(WORKSPACE_PATH).find(k => k !== 'shapes' && WORKSPACE_PATH[k] === location.pathname);
   if (want && want !== state.type) newDesign(want); else setWorkspace(state.type);
 }
-$('#cadSend').addEventListener('click', () => cadToShapes().catch(e => toast(e.message, 'error')));
 window.addEventListener('pagehide', () => { pullCad(); });
 // copy CAD work out as soon as the tab is hidden too: a closing tab may not wait for pagehide's save
 document.addEventListener('visibilitychange', () => { if (document.hidden && workspace === 'cad') pullCad().then(ch => { if (ch) saveNow(); }); });

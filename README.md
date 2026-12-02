@@ -2,7 +2,13 @@
 
 Made by **FrogPrints** · follow on TikTok: [@frog3dprints](https://www.tiktok.com/@frog3dprints)
 
-A self-hosted, browser-based block modeler for 3D-printable parts. You build parts by stacking basic shapes, turning some into holes, and grouping them. Grouping does real CSG (solid geometry) work: it merges the solids and cuts the holes out. It works with a mouse and on phones and tablets, and exports 3MF files that open straight in slicers such as OrcaSlicer.
+A self-hosted, browser-based modeler for 3D-printable parts, with three kinds of project:
+
+- **Shapes:** build parts by stacking basic shapes, turning some into holes, and grouping them. Grouping does real CSG (solid geometry) work: it merges the solids and cuts the holes out.
+- **CAD:** parametric CAD (sketches, constraints, extrudes, fillets, a history timeline), powered by [SolidCraft](https://github.com/tangency-labs/solidcraft).
+- **Cookie:** turn a picture or a basic shape into cookie cutters, imprint cutters, stamps, stencils, texture rollers and more.
+
+It works with a mouse and on phones and tablets, and exports 3MF files that open straight in slicers such as OrcaSlicer. See [CHANGELOG.md](CHANGELOG.md) for what's new.
 
 > **Licence:** free for personal, hobby and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use, including hosting it as a service, needs written permission from FrogPrints. See [Licence](#licence).
 
@@ -42,7 +48,20 @@ Two containers run: **shapeyard** (nginx serving the app) and **shapeyard-api** 
 - Back up accounts and designs: `docker run --rm -v shapeyard_shapeyard-data:/data -v ${PWD}:/out alpine cp /data/shapeyard.db /out/`
 - There's no email sending, so "forgot password" is handled by an admin resetting it.
 
-## Features
+## Projects: Shapes, CAD and Cookie
+
+**New design** (in *Your designs*, or Ctrl+K) asks what to make, and each project stays that kind. The top bar shows the kind, and the address follows it: `/`, `/cad`, `/cookie`. **Export** (top right) saves what the current project makes as 3MF with colours, STL or OBJ.
+
+- **CAD** is [SolidCraft](https://github.com/tangency-labs/solidcraft) by Tangency Labs, embedded unmodified in Shapeyard's colours. The CAD model is saved inside the design. The image build downloads the official SolidCraft web build (pinned version, checked against its SHA-256) and serves it at `/cad/`. It runs in the same container, and SolidCraft's files aren't stored in this repository. It needs a browser with WebGPU or WebGL2, and the first load is a large download.
+- **Cookie** makes:
+  - cutters, imprint cutters, stamps and cutter + stamp sets
+  - sandwich cutters, cake pop molds and texture rollers
+  - stencils, practice cookies and cake toppers
+  - sets (one per shape in a picture), multi-cutters and mirrored pairs
+
+  It has blade, handle, imprint, stamp and text settings (text round the handle, name plates), a picture editor, and your own defaults and named profiles. Blades have smooth sloped cutting edges, and every part is one watertight solid (manifold-3d).
+
+## Features (Shapes)
 
 - **Shapes** (51, in collapsible groups with a search box):
   - **Basic:** box, rounded box (each corner its own radius, top and bottom fillets), cylinder, ellipse, capsule, prism, sphere, dome, cone, curved cone, pyramid, wedge, cove, roof, round roof, paraboloid, torus, sector, star, heart.
@@ -143,7 +162,9 @@ Two containers run: **shapeyard** (nginx serving the app) and **shapeyard-api** 
 ## Layout
 
 ```
-app/            static site (index.html, style.css, main.js, geo.js for the shape builders and modifiers)
+app/            static site (index.html, style.css, main.js, geo.js for the shape builders and modifiers,
+                param.js parametric parts, keychain.js image to print, lid.js, repair.js mesh repair,
+                cookie.js + cookieedit.js Cookie mode, cadtheme.js SolidCraft's Shapeyard theme)
 server/         accounts + design storage API (server.mjs, Dockerfile; Node 22, no npm packages)
 Dockerfile      node stage installs pinned three.js, CSG libs and fonts; nginx stage serves them
 .env.example    settings you can copy to .env
@@ -162,7 +183,7 @@ Shapeyard is **source-available**, not open source. It's licensed under the [Pol
 
 For a commercial licence, message FrogPrints on TikTok: [@frog3dprints](https://www.tiktok.com/@frog3dprints).
 
-Shapeyard uses open-source libraries and fonts under their own licences (MIT, Apache 2.0, SIL Open Font License). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the full texts are also served by the app at `/licenses/`.
+Shapeyard uses open-source libraries and fonts under their own licences (MIT, Apache 2.0, SIL Open Font License). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the full texts are also served by the app at `/licenses/`. The CAD workspace is SolidCraft (MIT OR Apache-2.0), used unmodified; SolidCraft's name, logo and icons belong to SolidCraft under its own brand licence.
 
 ## Contributing
 

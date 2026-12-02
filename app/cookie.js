@@ -628,10 +628,17 @@ export function init(hooks) { H = hooks; }
 /** What the design keeps: the settings and the picture (as a small data URL). */
 export function getDoc() { return touched ? { settings: s, image: imageURL } : null; }
 let touched = false, imageURL = null;
+let docToken = 0;
 export async function setDoc(d) {
+  const my = ++docToken;
   s = { ...defaults(), ...(d?.settings || {}) };
   imageURL = d?.image || null; image = null; touched = !!d;
-  if (imageURL) image = await loadImage(imageURL).catch(() => null);
+  if (s.src === 'image' && !imageURL) s.src = 'shape';
+  if (imageURL) {
+    const im = await loadImage(imageURL).catch(() => null);
+    if (my !== docToken) return; // a newer design was opened meanwhile
+    image = im; if (!im) s.src = 'shape'; // an unreadable picture: fall back to the shape
+  }
   if (started) { renderPanel(); rebuild(true); firstFit = true; }
 }
 function loadImage(url) {
@@ -649,13 +656,17 @@ export function hide() { if (root) root.hidden = true; }
 
 function changed(now = false) { touched = true; H?.onChange?.(); rebuild(now); }
 let timer = 0, building = false;
+let buildToken = 0;
 function rebuild(now) {
   clearTimeout(timer);
+  if (s.src === 'image' && !image) { setStatus('Loading the picture…'); return; } // setDoc rebuilds once it has loaded
   timer = setTimeout(() => {
     const t0 = performance.now();
     setStatus('Working…');
     setTimeout(async () => { // a moment for "Working…" to show (not requestAnimationFrame: it stalls in background tabs)
+      const my = ++buildToken;
       if (String(s.wallText || "").trim() || String(s.plateText || "").trim()) await ensureFont(s.font);
+      if (my !== buildToken) return; // a newer build is on its way
       try {
         parts = build(s, image);
         showParts();

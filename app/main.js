@@ -5427,5 +5427,7 @@ window.addEventListener('popstate', () => setWorkspace(Object.keys(WORKSPACE_PAT
 { const start = Object.keys(WORKSPACE_PATH).find(k => k !== 'shapes' && WORKSPACE_PATH[k] === location.pathname); if (start) setWorkspace(start, { push: false }); }
 $('#cadSend').addEventListener('click', () => cadToShapes().catch(e => toast(e.message, 'error')));
 window.addEventListener('pagehide', () => { pullCad(); });
+// copy CAD work out as soon as the tab is hidden too: a closing tab may not wait for pagehide's save
+document.addEventListener('visibilitychange', () => { if (document.hidden && workspace === 'cad') pullCad().then(ch => { if (ch) saveNow(); }); });
 
 window.shapeyard = { state, sync, apply, groupSelection, setSelection, addFromPalette, get camera() { return camera; }, orbit, transform, pivot, selection, COMMANDS, distribute, meshes, geoVolume }; // handy for debugging in the console

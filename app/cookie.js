@@ -236,6 +236,84 @@ function boundsOf(part) {
   return b;
 }
 
+/** The outline itself (signed distance 0) as polygons in mm, for exact offsets. */
+function outlinePolys(M, ox, oy, detail) {
+  const loops = KC.traceMask(M.sil, M.w, M.h); if (!loops.length) return [];
+  const toMM = ([x, y]) => [x * M.res + ox, -y * M.res + oy];
+  const shapes = KC.loopsToShapes(loops, toMM, { simplify: Math.max(0.35, detail / M.res * 0.35), smooth: true, minArea: Math.max(detail * detail, 0.05) });
+  const polys = [];
+  for (const sh of shapes) { const e = sh.extractPoints(4); polys.push(e.shape.map(v => [v.x, v.y]), ...e.holes.map(h => h.map(v => [v.x, v.y]))); }
+  return polys;
+}
+
+/** A blade with a smooth sloped cutting edge, as ONE closed mesh. Across the wall the top of the blade is a height
+ *  map: flat on the tip, then falling in a straight line to the outer face. Four exact offsets of the outline
+ *  (inner face, the tip's two edges, outer face) are the only corners, and every face uses the same ones, so there
+ *  are no seams: bottom, outer face, slope, flat tip, (inner slope), inner face.
+ *  b: { polys, wi, wo, tip, symmetric, z0 (wall starts), zt (slope starts), z1 (tip) } */
+function bladeManifold(W, b) {
+  const { CrossSection, Manifold, Mesh } = W;
+  const base = new CrossSection(b.polys, 'EvenOdd');
+  const ring = d => { const c = base.offset(d, 'Round', 2, 96), s2 = c.simplify(0.01); c.delete(); const loops = s2.toPolygons().filter(p => p.length >= 3); s2.delete(); return loops; };
+  const mid = (b.wi + b.wo) / 2;
+  const [ta, tb] = b.symmetric ? [mid - b.tip / 2, mid + b.tip / 2] : [b.wi, b.wi + b.tip];
+  const R = { cin: ring(b.wi), cout: ring(b.wo), tipB: ring(tb) };
+  if (b.symmetric) R.tipA = ring(ta);
+  base.delete();
+  const name = n => (n === 'tipA' && !b.symmetric ? 'cin' : n); // without a both-sides taper the tip starts at the inner face
+  const verts = [], tris = [], cache = new Map();
+  const at = (n, z) => { n = name(n); const k = n + '@' + z; if (!cache.has(k)) cache.set(k, R[n].map(loop => loop.map(([x, y]) => { verts.push(x, y, z); return verts.length / 3 - 1; }))); return cache.get(k); };
+  const area = p => p.reduce((a, q, i) => { const r = p[(i + 1) % p.length]; return a + q[0] * r[1] - r[0] * q[1]; }, 0) / 2;
+  const inside = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c; } return c; };
+  /** Fill the ring-shaped area between two offsets (outer one at zo, inner one at zi): flat, or a slope when the heights differ. */
+  const region = (outerN, zo, innerN, zi, up) => {
+    const contours = [];
+    R[name(outerN)].forEach((loop, i) => contours.push({ pts: loop, idx: at(outerN, zo)[i] }));
+    R[name(innerN)].forEach((loop, i) => contours.push({ pts: loop.slice().reverse(), idx: at(innerN, zi)[i].slice().reverse() }));
+    const outs = contours.filter(c => area(c.pts) > 0).map(c => ({ ...c, a: area(c.pts), holes: [] })).sort((p, q) => p.a - q.a);
+    for (const h of contours.filter(c => area(c.pts) <= 0)) outs.find(o => inside(h.pts[0], o.pts))?.holes.push(h);
+    for (const o of outs) {
+      const v2 = p => p.map(([x, y]) => new THREE.Vector2(x, y));
+      const faces = THREE.ShapeUtils.triangulateShape(v2(o.pts), o.holes.map(h => v2(h.pts)));
+      const all = [...o.idx, ...o.holes.flatMap(h => h.idx)], pts = [...o.pts, ...o.holes.flatMap(h => h.pts)];
+      for (const [a, b2, c] of faces) {
+        const cz = (pts[b2][0] - pts[a][0]) * (pts[c][1] - pts[a][1]) - (pts[b2][1] - pts[a][1]) * (pts[c][0] - pts[a][0]);
+        if ((cz > 0) === up) tris.push(all[a], all[b2], all[c]); else tris.push(all[a], all[c], all[b2]);
+      }
+    }
+  };
+  /** A vertical face along every loop of an offset. Material on the loop's left (outer face) or right (inner face). */
+  const wall = (n, zb, zt2, outerFace) => {
+    const bot = at(n, zb), top = at(n, zt2);
+    bot.forEach((B, li) => {
+      const T = top[li], m = B.length;
+      for (let i = 0; i < m; i++) {
+        const j = (i + 1) % m;
+        if (outerFace) tris.push(T[i], B[i], B[j], T[i], B[j], T[j]); else tris.push(T[i], B[j], B[i], T[i], T[j], B[j]);
+      }
+    });
+  };
+  region('cout', b.z0, 'cin', b.z0, false);                 // bottom
+  wall('cout', b.z0, b.zt, true);                           // outer face, up to where the slope starts
+  region('cout', b.zt, 'tipB', b.z1, true);                 // the slope
+  region('tipB', b.z1, 'tipA', b.z1, true);                 // the flat tip
+  if (b.symmetric) { region('tipA', b.z1, 'cin', b.zt, true); wall('cin', b.z0, b.zt, false); }
+  else wall('cin', b.z0, b.z1, false);                      // the straight inner face
+  try {
+    const m = new Manifold(new Mesh({ numProp: 3, vertProperties: new Float32Array(verts), triVerts: new Uint32Array(tris) }));
+    const st = m.status?.();
+    if (st && st !== 'NoError') { console.warn('blade mesh not closed:', st); m.delete(); return null; }
+    return m;
+  } catch (e) { console.warn('blade mesh', e); return null; }
+}
+/** If the smooth blade can't be made (very fiddly outlines), a plain straight wall to the full height instead. */
+function plainBlade(W, b) {
+  const base = new W.CrossSection(b.polys, 'EvenOdd'), a = base.offset(b.wo, 'Round', 2, 96), c = base.offset(b.wi, 'Round', 2, 96), ring = a.subtract(c);
+  const m = ring.extrude(b.z1 - b.z0).translate([0, 0, b.z0]);
+  [base, a, c, ring].forEach(x => x.delete());
+  return m;
+}
+
 /* --- manifold-3d (Apache-2.0): unions the layers of a part into one closed solid, so slicers see a clean mesh --- */
 let MF = null;
 const manifold = () => MF ||= import('./vendor/manifold/manifold.js?v=__BUILD__').then(async m => { const w = await m.default(); w.setup(); return w; });
@@ -243,7 +321,7 @@ async function solidify(part) {
   if (!part) return null;
   const geos = part.geos || [];
   let out = null;
-  if (part.layers?.length || part.cyls?.length) {
+  if (part.layers?.length || part.cyls?.length || part.blades?.length) {
     const { CrossSection, Manifold } = await manifold();
     const solids = [];
     for (const l of part.layers || []) {
@@ -251,6 +329,7 @@ async function solidify(part) {
       solids.push(cs.extrude(l.z1 - l.z0).translate([0, 0, l.z0])); cs.delete();
     }
     for (const c of part.cyls || []) solids.push(Manifold.cylinder(c.h, c.r1, c.r2, 64).translate([c.x || 0, c.y || 0, 0]));
+    for (const b of part.blades || []) { const W = await manifold(); solids.push(bladeManifold(W, b) || plainBlade(W, b)); }
     const all = solids.length === 1 ? solids[0] : Manifold.union(solids);
     const mesh = all.getMesh();
     const g = new THREE.BufferGeometry();
@@ -282,7 +361,10 @@ function buildOne(M, s) {
     // handle (flange) at the bottom: the wall plus the handle width outside it
     const flange = s.fondant ? Math.min(s.baseW, 1.5) : s.baseW; // a fondant blade has almost no flange
     // an extra blade further in shares the handle: the handle reaches in to it
-    const inEdge = s.extraBlade ? wi - s.extraGap - t : wi;
+    // with the smooth blade (which starts halfway up inside the handle) the handle reaches 0.3 mm further in
+    // than the blade, on the handle side away from the dough: no two faces nearly touch (that leaves seams)
+    const smoothBlade = s.kind !== 'cakepop' && (s.fondant || s.sharp) && !s.extraBlade;
+    const inEdge = s.extraBlade ? wi - s.extraGap - t : smoothBlade ? wi - 0.3 : wi;
     if (s.roundEdge && flange > 0.6) {
       // round the handle's top outer edge so it is kind to the hand (it prints fine: it only steps inwards)
       const r = Math.min(s.baseH * 0.8, flange, 2), body = s.baseH - r, steps = Math.max(3, Math.round(r / 0.2));
@@ -307,8 +389,12 @@ function buildOne(M, s) {
     // (a fondant blade tapers over its whole height, for a thin delicate edge)
     const taperH = s.kind === 'cakepop' ? 0 : s.fondant ? s.bladeH - s.baseH - 0.4 : s.sharp ? Math.min(s.tipH, s.bladeH - s.baseH - 0.4) : 0;
     const wallTop = s.bladeH - taperH;
-    cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi && sd[p] <= wo && !(slot && slot[p])), M, s.baseH, wallTop, cx, cy, s.detail));
-    if (taperH > 0) {
+    const smooth = taperH > 0 && !slot;
+    if (smooth) {
+      // the wall and its sloped edge as one smooth piece (built in solidify from exact offsets of the outline)
+      cutterGeos.push({ blades: [{ polys: outlinePolys(M, cx, cy, s.detail), wi, wo, tip: Math.min(s.tipT, t), symmetric: !!s.symmetric, z0: s.baseH / 2, zt: Math.max(wallTop, s.baseH + 0.05), z1: s.bladeH }] });
+    } else cutterGeos.push(extrudeMask(band(n, p => sd[p] >= wi && sd[p] <= wo && !(slot && slot[p])), M, s.baseH, wallTop, cx, cy, s.detail));
+    if (taperH > 0 && !smooth) {
       // 0.2 mm steps, a print layer each, so the slope prints smooth
       const steps = Math.min(20, Math.max(4, Math.round(taperH / 0.2))), tip = Math.min(s.tipT, t);
       // the inner face (the one that shapes the cookie) runs straight up to the edge and the slope is on the
@@ -653,9 +739,9 @@ export async function build(s, image) {
 }
 /** Gather the layers (and any ready meshes) of one part. */
 function merge(list) {
-  const out = { layers: [], geos: [], cyls: [] };
-  for (const x of list) if (x) { out.layers.push(...(x.layers || [])); out.geos.push(...(x.geos || [])); out.cyls.push(...(x.cyls || [])); }
-  return out.layers.length || out.geos.length || out.cyls.length ? out : null;
+  const out = { layers: [], geos: [], cyls: [], blades: [] };
+  for (const x of list) if (x) for (const k of Object.keys(out)) out[k].push(...(x[k] || []));
+  return Object.values(out).some(a => a.length) ? out : null;
 }
 
 /* =====================================================================

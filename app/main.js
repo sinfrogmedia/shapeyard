@@ -3285,6 +3285,58 @@ function export3MF(onlySel) {
   toast('3MF exported');
   return blob;
 }
+/* --- Export in CAD and Cookie: the same menu exports what that workspace makes ---
+   items: [{ name, geo (in mm, standing on z = 0), hex }] */
+async function workspaceItems() {
+  if (workspace === 'cookie') return CK.exportParts();
+  if (workspace === 'cad') { setCadStatus('Exporting…'); try { return (await cadMeshes()).map(x => ({ ...x, hex: '#9FB4CC' })); } finally { setCadStatus(''); } }
+  return [];
+}
+async function exportWorkspace(fmt) {
+  const items = await workspaceItems();
+  if (!items.length) { toast(workspace === 'cad' ? 'Nothing to export: make a solid in CAD first' : 'Nothing to export yet', 'warn'); return; }
+  const what = workspace === 'cad' ? 'CAD' : 'cookie';
+  const file = slug(state.name) + '-' + what;
+  if (fmt === 'stl' || fmt === 'obj') {
+    const g = new THREE.Group(); items.forEach(it => g.add(new THREE.Mesh(it.geo)));
+    if (fmt === 'stl') download(new Blob([new STLExporter().parse(g, { binary: true })], { type: 'model/stl' }), file + '.stl');
+    else download(new OBJExporter().parse(g), file + '.obj', 'text/plain');
+    toast(`${fmt.toUpperCase()} exported: ${items.length} part${items.length > 1 ? 's' : ''}`);
+    return;
+  }
+  // 3MF: one object per part, each in its colour, set in the middle of the bed
+  const colors = [...new Set(items.map(it => it.hex.toUpperCase()))];
+  const all = new THREE.Box3(); items.forEach(it => { it.geo.computeBoundingBox(); all.union(it.geo.boundingBox); });
+  const c = all.getCenter(new V3());
+  const shift = new THREE.Matrix4().makeTranslation(bedSize[0] / 2 - c.x, bedSize[1] / 2 - c.y, -all.min.z);
+  const res = [], buildItems = [];
+  items.forEach((it, i) => {
+    let g = it.geo.clone(); for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k);
+    g.applyMatrix4(shift); g = mergeVertices(g, 1e-4);
+    const p = g.attributes.position.array, idx = g.index.array, v = [], t = [];
+    for (let k = 0; k < p.length; k += 3) v.push(`<vertex x="${+p[k].toFixed(4)}" y="${+p[k + 1].toFixed(4)}" z="${+p[k + 2].toFixed(4)}"/>`);
+    for (let k = 0; k < idx.length; k += 3) if (idx[k] !== idx[k + 1] && idx[k + 1] !== idx[k + 2] && idx[k] !== idx[k + 2]) t.push(`<triangle v1="${idx[k]}" v2="${idx[k + 1]}" v3="${idx[k + 2]}"/>`);
+    res.push(`<object id="${i + 2}" type="model" name="${esc(it.name)}" pid="1" pindex="${colors.indexOf(it.hex.toUpperCase())}"><mesh><vertices>${v.join('')}</vertices><triangles>${t.join('')}</triangles></mesh></object>`);
+    buildItems.push(`<item objectid="${i + 2}"/>`);
+  });
+  const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">` +
+    `<metadata name="Application">Shapeyard</metadata><metadata name="Title">${esc(state.name)} (${what})</metadata><resources>` +
+    `<basematerials id="1">${colors.map((h, i) => `<base name="Colour ${i + 1}" displaycolor="${h}FF"/>`).join('')}</basematerials>` +
+    res.join('') + `</resources><build>${buildItems.join('')}</build></model>`;
+  const enc = new TextEncoder();
+  download(zipStore([
+    { name: '[Content_Types].xml', data: enc.encode('<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>') },
+    { name: '_rels/.rels', data: enc.encode('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>') },
+    { name: '3D/3dmodel.model', data: enc.encode(model) },
+  ], 'model/3mf'), file + '.3mf');
+  toast(`3MF exported: ${items.length} part${items.length > 1 ? 's' : ''}`);
+}
+/** In CAD and Cookie the menu talks about that workspace's parts; the shapes-only entries are hidden. */
+function relabelExportMenu() {
+  const what = workspace === 'cad' ? 'the CAD solids' : workspace === 'cookie' ? 'the cookie parts' : 'whole design';
+  const set = (cmd, txt) => { const b = $(`#exportMenu [data-cmd=${cmd}]`); if (b) b.textContent = txt; };
+  set('export3mf', `3MF with colours: ${what}`); set('exportStl', `STL: ${what}`); set('exportObj', `OBJ: ${what}`);
+}
 function serialize() {
   const used = new Set();
   const walk = list => list.forEach(o => { if (o.params?.blob) used.add(o.params.blob); if (o.children) walk(o.children); });
@@ -4218,8 +4270,8 @@ const COMMANDS = {  designs: openModal, parametric: () => openParamEditor(), edi
   import: () => $('#fileInput').click(),
   exportMenu: () => { const m = $('#exportMenu'), was = m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', !was); },
   modifyMenu: () => { const m = $('#modifyMenu'), was = m.classList.contains('hidden'); closeMenus(); m.classList.toggle('hidden', !was); },
-  exportStl: () => exportSTL(false), exportStlSel: () => exportSTL(true), exportObj: exportOBJ, saveFile,
-  export3mf: () => export3MF(false), export3mfSel: () => export3MF(true),
+  exportStl: () => (workspace === 'shapes' ? exportSTL(false) : exportWorkspace('stl')), exportStlSel: () => exportSTL(true), exportObj: () => (workspace === 'shapes' ? exportOBJ() : exportWorkspace('obj')), saveFile,
+  export3mf: () => (workspace === 'shapes' ? export3MF(false) : exportWorkspace('3mf')), export3mfSel: () => export3MF(true),
   showAll: () => {
     const hid = state.objects.filter(o => o.hidden);
     hid.forEach(o => { delete o.hidden; });
@@ -4337,7 +4389,7 @@ function commandList() {
     { name: 'View: home', run: () => setView('iso') }, { name: 'Fit view', key: 'F', run: () => fitView(selection.size > 0) },
     { name: 'Toggle perspective / orthographic', key: 'O', run: () => setOrtho(!camera.isOrthographicCamera) },
     { name: 'Toggle overhang highlight', run: () => toggleOverhangs() }, { name: 'Toggle section view', run: () => setSection(!layer.on) },
-    { name: 'Export 3MF (with colours)', run: () => export3MF(false) }, { name: 'Export STL', run: () => exportSTL(false) }, { name: 'Export OBJ', run: exportOBJ },
+    { name: 'Export 3MF (with colours)', run: () => COMMANDS.export3mf() }, { name: 'Export STL', run: () => COMMANDS.exportStl() }, { name: 'Export OBJ', run: () => COMMANDS.exportObj() },
     { name: 'Save design file', run: saveFile }, { name: 'Import 3MF / STL / OBJ / design…', run: () => $('#fileInput').click() },
     { name: 'Your designs', run: openModal }, { name: 'New design', run: newDesign },
     { name: 'Toggle XYZ arrows', key: 'X', run: () => setArrows() },
@@ -5358,16 +5410,15 @@ async function pullCad() {
 /** Another design was opened: SolidCraft shows its CAD part. */
 function cadDesignChanged() { if (cadApi() && cadLoadedFor !== state.id) loadCadDoc(); }
 
-async function cadToShapes() {
+/** The visible solids in CAD as triangle meshes: [{ name, geo }]. */
+async function cadMeshes() {
   const a = await ensureCad();
   await pullCad();
   const ins = await a.inspect({});
   const bodies = (ins.bodies || []).filter(b => b.visible !== false && b.hidden !== true);
-  if (!bodies.length) { toast('Nothing to send yet: make a solid in CAD first', 'error'); return; }
-  const added = [];
-  setCadStatus('Sending…');
+  const out = [];
   for (const b of bodies) {
-    const name = b.name ?? b.body ?? b.id;
+    const name = String(b.name ?? b.body ?? b.id);
     let m = null;
     for (const tolerance of [0.05, 0.12, 0.3, 0.8, 2]) { // finer first; coarser if the part is too detailed for one read
       try { m = await a.execute('model.mesh', { body: name, tolerance }); break; }
@@ -5378,10 +5429,15 @@ async function cadToShapes() {
     m.triangles.forEach((t, i) => t.forEach((v, k) => pos.set(m.positions[v], i * 9 + k * 3)));
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const o = addImported(g, String(name), { batch: true, name: String(name) + ' (CAD)' });
-    if (o) added.push(o);
+    out.push({ name, geo: g });
   }
-  setCadStatus('');
+  return out;
+}
+async function cadToShapes() {
+  setCadStatus('Sending…');
+  const list = await cadMeshes().finally(() => setCadStatus(''));
+  if (!list.length) { toast('Nothing to send yet: make a solid in CAD first', 'error'); return; }
+  const added = list.map(({ name, geo }) => addImported(geo, name, { batch: true, name: name + ' (CAD)' })).filter(Boolean);
   if (!added.length) { toast('Nothing could be sent', 'error'); return; }
   setWorkspace('shapes');
   setSelection(added.map(o => o.id));
@@ -5410,6 +5466,7 @@ function setWorkspace(mode, { push = true } = {}) {
   }
   if (cookie) { closeMenus(); setTool('select'); CK.show(); } else CK.hide();
   if (mode === 'shapes') invalidate();
+  relabelExportMenu();
 }
 CK.init({
   toast,

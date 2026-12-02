@@ -615,3 +615,4 @@ body.mobile .cookieside { order: 2; }
 .ckedstage canvas { position: absolute; inset: 0; }
 .ckedover { pointer-events: none; }
 .ckedhint { padding: 4px 10px; background: rgba(18, 34, 59, .92); }
+body.cadmode #exportMenu [data-cmd$="Sel"], body.cookiemode #exportMenu [data-cmd$="Sel"], body.cadmode #exportMenu [data-cmd="import"], body.cookiemode #exportMenu [data-cmd="import"], body.cadmode #exportMenu [data-cmd="imageToPrint"], body.cookiemode #exportMenu [data-cmd="imageToPrint"] { display: none; }

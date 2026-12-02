@@ -1005,6 +1005,8 @@ function download() {
   a.download = ((H.name?.() || 'cookie') + ' ' + KINDS[s.kind].label).replace(/[^\w-]+/g, '-') + '.stl'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+/** The parts as they are now, for the Export menu. */
+export function exportParts() { return parts.map((p, i) => ({ name: p.name, geo: p.geo, hex: '#' + COLOURS[i % COLOURS.length].toString(16).padStart(6, '0').toUpperCase() })); }
 function sendToShapes() {
   if (!parts.length) return;
   H.sendToShapes(parts.map(p => ({ name: p.name, geo: p.geo.clone() })));

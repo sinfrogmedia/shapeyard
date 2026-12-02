@@ -213,7 +213,9 @@ function signedDist(M) {
   return sd;
 }
 const band = (n, f) => { const m = new Uint8Array(n); for (let p = 0; p < n; p++) m[p] = f(p) ? 1 : 0; return m; };
-/** Extrude a mask between z0 and z1 (mm). Pixel (0,0) is the top-left; y is flipped so the part reads right way up. */
+/** A mask as a layer between z0 and z1 (mm): its outlines (holes included), not yet a mesh. Every layer of a
+ *  part is unioned into one watertight solid at the end (see solidify). Pixel (0,0) is the top-left; y is flipped
+ *  so the part reads the right way up. */
 function extrudeMask(mask, M, z0, z1, ox = 0, oy = 0, detail = 0.4) {
   if (z1 - z0 < 1e-4) return null;
   const loops = KC.traceMask(mask, M.w, M.h);
@@ -221,9 +223,46 @@ function extrudeMask(mask, M, z0, z1, ox = 0, oy = 0, detail = 0.4) {
   const toMM = ([x, y]) => [x * M.res + ox, -y * M.res + oy];
   const shapes = KC.loopsToShapes(loops, toMM, { simplify: Math.max(0.35, detail / M.res * 0.35), smooth: true, minArea: Math.max(detail * detail, 0.05) });
   if (!shapes.length) return null;
-  const g = new THREE.ExtrudeGeometry(shapes, { depth: z1 - z0, bevelEnabled: false, curveSegments: 4 });
-  g.translate(0, 0, z0);
-  return g.index ? g.toNonIndexed() : g;
+  const polys = [];
+  for (const sh of shapes) { const e = sh.extractPoints(4); polys.push(e.shape.map(v => [v.x, v.y]), ...e.holes.map(h => h.map(v => [v.x, v.y]))); }
+  return { layers: [{ polys, z0, z1 }] };
+}
+const layerOf = (pts, z0, z1) => ({ layers: [{ polys: [pts], z0, z1 }] });
+/** Bounds of a part that is still layers. */
+function boundsOf(part) {
+  const b = new THREE.Box3();
+  for (const l of part.layers || []) for (const poly of l.polys) for (const [x, y] of poly) { b.expandByPoint(new THREE.Vector3(x, y, l.z0)); b.expandByPoint(new THREE.Vector3(x, y, l.z1)); }
+  for (const g of part.geos || []) { g.computeBoundingBox(); b.union(g.boundingBox); }
+  return b;
+}
+
+/* --- manifold-3d (Apache-2.0): unions the layers of a part into one closed solid, so slicers see a clean mesh --- */
+let MF = null;
+const manifold = () => MF ||= import('./vendor/manifold/manifold.js?v=__BUILD__').then(async m => { const w = await m.default(); w.setup(); return w; });
+async function solidify(part) {
+  if (!part) return null;
+  const geos = part.geos || [];
+  let out = null;
+  if (part.layers?.length || part.cyls?.length) {
+    const { CrossSection, Manifold } = await manifold();
+    const solids = [];
+    for (const l of part.layers || []) {
+      const raw = new CrossSection(l.polys, 'EvenOdd'), cs = raw.simplify(0.03); raw.delete(); // 0.03 mm: far finer than a printer, far fewer points
+      solids.push(cs.extrude(l.z1 - l.z0).translate([0, 0, l.z0])); cs.delete();
+    }
+    for (const c of part.cyls || []) solids.push(Manifold.cylinder(c.h, c.r1, c.r2, 64).translate([c.x || 0, c.y || 0, 0]));
+    const all = solids.length === 1 ? solids[0] : Manifold.union(solids);
+    const mesh = all.getMesh();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(mesh.numProp === 3 ? mesh.vertProperties : (() => { const v = new Float32Array(mesh.vertProperties.length / mesh.numProp * 3); for (let i = 0, j = 0; i < mesh.vertProperties.length; i += mesh.numProp) { v[j++] = mesh.vertProperties[i]; v[j++] = mesh.vertProperties[i + 1]; v[j++] = mesh.vertProperties[i + 2]; } return v; })(), 3));
+    g.setIndex(new THREE.BufferAttribute(mesh.triVerts, 1));
+    out = g.toNonIndexed();
+    if (solids.length > 1) all.delete();
+    solids.forEach(x => x.delete());
+  }
+  // things already made as meshes (the roller) join as they are
+  const list = [out, ...geos].filter(Boolean).map(g => { const c = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(c.attributes)) if (k !== 'position') c.deleteAttribute(k); return c; });
+  return list.length ? (list.length === 1 ? list[0] : mergeGeometries(list, false)) : null;
 }
 
 /** The parts for one outline (cutter, stamp…), centred on the origin, standing on z = 0. */
@@ -337,11 +376,8 @@ function buildOne(M, s) {
       parts.push({ name: 'Stamp', geo: stamp });
       if (s.grip) {
         // printed on its own and glued (or pressed) onto the back of the plate
-        stamp.computeBoundingBox();
-        const b = stamp.boundingBox, r = Math.max(6, Math.min(b.max.x - b.min.x, b.max.y - b.min.y) * 0.16), gh = Math.max(10, r * 1.3);
-        const grip = new THREE.CylinderGeometry(r * 0.8, r, gh, 48).rotateX(Math.PI / 2).toNonIndexed();
-        grip.translate(0, 0, gh / 2);
-        parts.push({ name: 'Stamp grip', geo: grip });
+        const b = boundsOf(stamp), r = Math.max(6, Math.min(b.max.x - b.min.x, b.max.y - b.min.y) * 0.16), gh = Math.max(10, r * 1.3);
+        parts.push({ name: 'Stamp grip', geo: { cyls: [{ h: gh, r1: r, r2: r * 0.8 }] } });
       }
     }
   }
@@ -479,7 +515,7 @@ function buildRoller(M, s) {
     }
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tris), 3));
-  return [{ name: 'Texture roller', geo: g }];
+  return [{ name: 'Texture roller', geo: { geos: [g] } }];
 }
 
 /* --- flat things: stencil, practice cookie, cake topper --- */
@@ -526,8 +562,8 @@ function buildTopper(M, s, sd) {
   if (M.lines) { const ld = KC.edt(M.lines, M.w, M.h); geos.push(extrudeMask(band(n, p => plate[p] && ld[p] * M.res <= s.reliefT / 2), M, s.plateH, s.plateH + s.reliefH, cx, cy, s.detail)); }
   // stick drawn in mm below the plaque (it runs off the mask, so it's made directly)
   const topY = cy - (ymax - overlap) * M.res, len = s.stickL + overlap * M.res, x = cx + sx * M.res;
-  const stick = new THREE.Shape([new THREE.Vector2(x - half * M.res, topY), new THREE.Vector2(x + half * M.res, topY), new THREE.Vector2(x + half * M.res * 0.35, topY - len), new THREE.Vector2(x - half * M.res * 0.35, topY - len)]);
-  geos.push(new THREE.ExtrudeGeometry(stick, { depth: s.plateH, bevelEnabled: false }).toNonIndexed());
+  const stick = [[x - half * M.res, topY], [x + half * M.res, topY], [x + half * M.res * 0.35, topY - len], [x - half * M.res * 0.35, topY - len]];
+  geos.push(layerOf(stick, 0, s.plateH));
   return [{ name: 'Cake topper', geo: merge(geos) }];
 }
 
@@ -596,7 +632,7 @@ function layout(parts, gap = 6) {
 }
 
 /** Build every part. Returns [{name, geo}] laid out on the bed, in mm, standing on z = 0. */
-export function build(s, image) {
+export async function build(s, image) {
   let M = buildMasks(s, image);
   const multi = s.multiX * s.multiY > 1 && ['cutter', 'imprint'].includes(s.kind);
   let outlines = s.set ? splitShapes(M) : [M];
@@ -608,14 +644,18 @@ export function build(s, image) {
     for (const p of buildOne(m, s)) if (p.geo) parts.push({ ...p, name: p.name + tag });
     if (s.pair) for (const p of buildOne(mirrorM(m), s)) if (p.geo) parts.push({ ...p, name: p.name + tag + ' (mirrored)' });
   });
-  layout(parts);
-  for (const p of parts) p.geo.computeVertexNormals();
-  return parts;
+  // each part becomes one closed solid (manifold-3d), then they are set out on the bed
+  for (const p of parts) p.geo = await solidify(p.geo);
+  const done = parts.filter(p => p.geo);
+  layout(done);
+  for (const p of done) p.geo.computeVertexNormals();
+  return done;
 }
+/** Gather the layers (and any ready meshes) of one part. */
 function merge(list) {
-  const geos = list.filter(Boolean).map(g => { const c = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(c.attributes)) if (k !== 'position') c.deleteAttribute(k); return c; });
-  if (!geos.length) return null;
-  return geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+  const out = { layers: [], geos: [], cyls: [] };
+  for (const x of list) if (x) { out.layers.push(...(x.layers || [])); out.geos.push(...(x.geos || [])); out.cyls.push(...(x.cyls || [])); }
+  return out.layers.length || out.geos.length || out.cyls.length ? out : null;
 }
 
 /* =====================================================================
@@ -668,7 +708,9 @@ function rebuild(now) {
       if (String(s.wallText || "").trim() || String(s.plateText || "").trim()) await ensureFont(s.font);
       if (my !== buildToken) return; // a newer build is on its way
       try {
-        parts = build(s, image);
+        const built = await build(s, image);
+        if (my !== buildToken) return; // a newer build started while this one ran
+        parts = built;
         showParts();
         const sizes = parts.map(p => { p.geo.computeBoundingBox(); const z = p.geo.boundingBox.getSize(new THREE.Vector3()); return `${p.name}: ${z.x.toFixed(1)} × ${z.y.toFixed(1)} × ${z.z.toFixed(1)} mm`; });
         setStatus(sizes.join(' · ') + ` · ${Math.round(performance.now() - t0)} ms`);

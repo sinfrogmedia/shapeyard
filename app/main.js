@@ -3342,7 +3342,7 @@ function serialize() {
   const walk = list => list.forEach(o => { if (o.params?.blob) used.add(o.params.blob); if (o.children) walk(o.children); });
   walk(state.objects);
   const blobs = {}; used.forEach(id => { if (state.blobs[id]) blobs[id] = state.blobs[id]; });
-  return { format: 'shapeyard', version: 1, id: state.id, name: state.name, objects: state.objects, blobs, settings: state.settings, workplane: state.workplane || null, cad: state.cad || null, cookie: CK.getDoc() };
+  return { format: 'shapeyard', version: 1, id: state.id, name: state.name, objects: state.objects, blobs, settings: state.settings, workplane: state.workplane || null, type: state.type || 'shapes', cad: state.cad || null, cookie: CK.getDoc() };
 }
 function saveFile() {
   download(JSON.stringify(serialize()), slug(state.name) + '.shapeyard.json', 'application/json');
@@ -3584,23 +3584,42 @@ function scheduleSave() {
   saveTimer = setTimeout(saveNow, 900);
 }
 function captureThumb() {
-  const helper = transform.getHelper(), hv = helper.visible;
-  helper.visible = false;
-  renderer.render(scene, camera);
-  const src = renderer.domElement, c = document.createElement('canvas');
+  const type = state.type || 'shapes';
+  let src = null;
+  if (type === 'shapes') {
+    const helper = transform.getHelper(), hv = helper.visible;
+    helper.visible = false; renderer.render(scene, camera); src = renderer.domElement; helper.visible = hv;
+  } else if (type === 'cookie') src = CK.thumbCanvas();
+  else { try { src = cadFrame?.contentDocument?.querySelector('canvas') || null; } catch { src = null; } }
+  const c = document.createElement('canvas'), g = c.getContext('2d');
   c.width = 240; c.height = 160;
-  const tr = 1.5, sr = src.width / src.height;
-  let sw, sh, sx, sy;
-  if (sr > tr) { sh = src.height; sw = sh * tr; sx = (src.width - sw) / 2; sy = 0; } else { sw = src.width; sh = sw / tr; sx = 0; sy = (src.height - sh) / 2; }
-  c.getContext('2d').drawImage(src, sx, sy, sw, sh, 0, 0, 240, 160);
-  helper.visible = hv;
+  g.fillStyle = '#1d3961'; g.fillRect(0, 0, 240, 160);
+  if (src && src.width && src.height) {
+    const tr = 1.5, sr = src.width / src.height;
+    let sw, sh, sx, sy;
+    if (sr > tr) { sh = src.height; sw = sh * tr; sx = (src.width - sw) / 2; sy = 0; } else { sw = src.width; sh = sw / tr; sx = 0; sy = (src.height - sh) / 2; }
+    try { g.drawImage(src, sx, sy, sw, sh, 0, 0, 240, 160); } catch { }
+  }
+  // CAD and Cookie projects carry their kind on the picture, so they're easy to tell apart in Your designs
+  if (type !== 'shapes') {
+    const label = PROJECT_TYPES[type].label;
+    g.font = 'bold 15px Fredoka, sans-serif'; const w = g.measureText(label).width + 16;
+    g.fillStyle = type === 'cad' ? '#4fb8f7' : '#ffc94a'; g.beginPath(); g.roundRect(8, 8, w, 24, 7); g.fill();
+    g.fillStyle = '#12223b'; g.fillText(label, 16, 25);
+  }
   return c.toDataURL('image/jpeg', 0.72);
+}
+/** What the designs list shows as the count: objects in Shapes, parts in Cookie, solids in CAD. */
+function designCount() {
+  if (state.type === 'cookie') return CK.exportParts().length;
+  if (state.type === 'cad') return state.cad ? 1 : 0;
+  return state.objects.length;
 }
 function saveLocal() {
   try {
     lsSet(LS_PREFIX + state.id, JSON.stringify(serialize()));
     const idx = listDesigns().filter(d => d.id !== state.id);
-    idx.unshift({ id: state.id, name: state.name, updated: Date.now(), count: state.objects.length, thumb: captureThumb() });
+    idx.unshift({ id: state.id, name: state.name, updated: Date.now(), count: designCount(), thumb: captureThumb() });
     lsSet(LS_INDEX, JSON.stringify(idx));
     lsSet(LS_LAST, state.id);
     setSaveState('Saved in browser');
@@ -3618,7 +3637,7 @@ function saveNow() {
   if (!onServer.has(state.id) && !state.objects.length && !state.cad && !CK.getDoc()) { setSaveState('Not saved yet'); return Promise.resolve(); }
   if (saving) { saveAgain = true; return saving; }
   const id = state.id;
-  const body = { name: state.name, count: state.objects.length, thumb: captureThumb(), data: serialize() };
+  const body = { name: state.name, count: designCount(), thumb: captureThumb(), data: serialize() };
   setSaveState('Saving…');
   saving = api('PUT', 'designs/' + encodeURIComponent(id), body).then(r => {
     onServer.add(id); account.designCount = r.designCount; limitWarned = false;
@@ -3640,6 +3659,8 @@ function loadDesignData(data) {
   state.blobs = { ...(data.blobs || {}) };
   state.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
   state.cad = typeof data.cad === 'string' ? data.cad : null;
+  // each project is one type: Shapes, CAD or Cookie (older designs: whatever they hold)
+  state.type = ['shapes', 'cad', 'cookie'].includes(data.type) ? data.type : (data.objects?.length ? 'shapes' : state.cad ? 'cad' : data.cookie ? 'cookie' : 'shapes');
   CK.setDoc(data.cookie || null);
   cadDesignChanged();
   blobArrays.clear();
@@ -3652,6 +3673,8 @@ function loadDesignData(data) {
   buildBed();
   resetHistory();
   sync();
+  // open it in its own workspace (at start-up this waits until the workspace code is ready)
+  if (wsReady) setWorkspace(state.type);
 }
 async function fetchDesign(id) {
   if (!serverMode) { const raw = lsGet(LS_PREFIX + id); return raw ? JSON.parse(raw) : null; }
@@ -3670,12 +3693,25 @@ async function openDesign(id) {
   closeModal();
   setTimeout(() => fitView(), 50);
 }
-async function newDesign() {
+const PROJECT_TYPES = {
+  shapes: { label: 'Shapes', icon: 'cube', hint: 'Build with blocks: boxes, cylinders, text, holes and groups' },
+  cad: { label: 'CAD', icon: 'workplane', hint: 'Parametric CAD (SolidCraft): sketches, extrudes, fillets, a timeline' },
+  cookie: { label: 'Cookie', icon: 'wand', hint: 'Cookie cutters, stamps, stencils and more from a picture or a shape' },
+};
+/** A new project of one type. With no type, show the chooser in "Your designs". */
+async function newDesign(type) {
+  if (!PROJECT_TYPES[type]) { await openModal(); renderNewChooser(); return; }
   if (atLimit()) return toast(`You've used all ${account.designLimit} of your designs. Delete one in “Your designs” to start another.`, 'warn');
-  if (state.objects.length) await saveNow();
-  loadDesignData({ id: uid(), name: 'Untitled design', objects: [], settings: { ...state.settings } });
+  await saveNow();
+  loadDesignData({ id: uid(), name: `Untitled ${PROJECT_TYPES[type].label.toLowerCase()} design`, type, objects: [], settings: { ...state.settings } });
   closeModal();
-  setView('iso');
+  if (type === 'shapes') setView('iso');
+}
+function renderNewChooser() {
+  $('#designsGrid').innerHTML = `<div class="dcard banner"><strong>What do you want to make?</strong>
+      <span class="muted small">Each project is one kind: pick what this one is for.</span>
+      <div class="row"><button class="btn" data-act="back">← Back to your designs</button></div></div>` +
+    Object.entries(PROJECT_TYPES).map(([k, t]) => `<div class="dcard new typecard" data-act="new-${k}">${icon(t.icon)}<strong>${t.label}</strong><span class="muted small">${t.hint}</span></div>`).join('');
 }
 async function refreshRemoteList() {
   const r = await api('GET', 'designs');
@@ -3719,7 +3755,9 @@ async function migrateLocal() {
 }
 $('#designsGrid').addEventListener('click', async e => {
   const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
-  if (act === 'new') return newDesign();
+  if (act === 'new') return renderNewChooser();
+  if (act === 'back') return renderDesigns();
+  if (act.startsWith('new-')) return newDesign(act.slice(4));
   if (act === 'migrate') return migrateLocal();
   const id = e.target.closest('[data-id]')?.dataset.id; if (!id) return;
   if (act === 'open') openDesign(id);
@@ -4391,7 +4429,7 @@ function commandList() {
     { name: 'Toggle overhang highlight', run: () => toggleOverhangs() }, { name: 'Toggle section view', run: () => setSection(!layer.on) },
     { name: 'Export 3MF (with colours)', run: () => COMMANDS.export3mf() }, { name: 'Export STL', run: () => COMMANDS.exportStl() }, { name: 'Export OBJ', run: () => COMMANDS.exportObj() },
     { name: 'Save design file', run: saveFile }, { name: 'Import 3MF / STL / OBJ / design…', run: () => $('#fileInput').click() },
-    { name: 'Your designs', run: openModal }, { name: 'New design', run: newDesign },
+    { name: 'Your designs', run: openModal }, { name: 'New design…', run: () => newDesign() }, { name: 'New Shapes design', run: () => newDesign('shapes') }, { name: 'New CAD design', run: () => newDesign('cad') }, { name: 'New Cookie design', run: () => newDesign('cookie') },
     { name: 'Toggle XYZ arrows', key: 'X', run: () => setArrows() },
     { name: 'Arrows: move', key: 'G', run: () => { setArrows(true); setMode('translate'); } }, { name: 'Arrows: rotate', key: 'T', run: () => { setArrows(true); setMode('rotate'); } }, { name: 'Arrows: scale', key: 'S', run: () => { setArrows(true); setMode('scale'); } },
     { name: 'Align (dots)', key: 'L', run: () => setAlignMode(), when: sel }, { name: 'Place on face', key: 'P', run: () => setTool('place'), when: sel },
@@ -5437,26 +5475,22 @@ async function cadToShapes() {
   setCadStatus('Sending…');
   const list = await cadMeshes().finally(() => setCadStatus(''));
   if (!list.length) { toast('Nothing to send yet: make a solid in CAD first', 'error'); return; }
-  const added = list.map(({ name, geo }) => addImported(geo, name, { batch: true, name: name + ' (CAD)' })).filter(Boolean);
-  if (!added.length) { toast('Nothing could be sent', 'error'); return; }
-  setWorkspace('shapes');
-  setSelection(added.map(o => o.id));
-  apply();
-  toast(`${added.length} part${added.length > 1 ? 's' : ''} added from CAD`);
+  await partsToNewShapes(list.map(x => ({ name: x.name + ' (CAD)', geo: x.geo })), 'CAD');
 }
 
-/* --- Shapes | CAD | Cookie: three workspaces, each with its own address (/, /cad, /cookie) --- */
-const WORKSPACE_PATH = { shapes: '/', cad: '/cad', cookie: '/cookie' };
-let workspace = 'shapes';
-function setWorkspace(mode, { push = true } = {}) {
+/* --- Projects are one type each (Shapes, CAD, Cookie); the open project's type picks the workspace and the
+   address (/, /cad, /cookie). (var: loadDesignData runs at start-up before this point.) --- */
+var WORKSPACE_PATH = { shapes: '/', cad: '/cad', cookie: '/cookie' };
+var workspace = 'shapes';
+function setWorkspace(mode) {
   if (!WORKSPACE_PATH[mode]) mode = 'shapes';
   const was = workspace; workspace = mode;
   const cad = mode === 'cad', cookie = mode === 'cookie';
   document.body.classList.toggle('cadmode', cad);
   document.body.classList.toggle('cookiemode', cookie);
   $('#cadPane').hidden = !cad;
-  $$('#modeSwitch [data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
-  if (push && location.pathname !== WORKSPACE_PATH[mode]) window.history.pushState({ workspace: mode }, '', WORKSPACE_PATH[mode] + location.search + location.hash);
+  const badge = $('#typeBadge'); if (badge) { badge.textContent = PROJECT_TYPES[mode].label; badge.dataset.type = mode; badge.title = PROJECT_TYPES[mode].hint; }
+  if (location.pathname !== WORKSPACE_PATH[mode]) window.history.replaceState(null, '', WORKSPACE_PATH[mode] + location.search + location.hash);
   clearInterval(cadTimer);
   if (was === 'cad' && !cad) pullCad();
   if (cad) {
@@ -5472,16 +5506,27 @@ CK.init({
   toast,
   name: () => state.name,
   onChange: () => scheduleSave(),
-  sendToShapes: list => {
-    const added = list.map(p => addImported(p.geo, p.name, { batch: true, name: p.name })).filter(Boolean);
-    if (!added.length) return;
-    setWorkspace('shapes'); setSelection(added.map(o => o.id)); apply();
-    toast(`${added.length} part${added.length > 1 ? 's' : ''} added from Cookie`);
-  },
+  sendToShapes: list => partsToNewShapes(list, 'Cookie'),
 });
-$$('#modeSwitch [data-mode]').forEach(b => b.addEventListener('click', () => setWorkspace(b.dataset.mode)));
-window.addEventListener('popstate', () => setWorkspace(Object.keys(WORKSPACE_PATH).find(k => WORKSPACE_PATH[k] === location.pathname) || 'shapes', { push: false }));
-{ const start = Object.keys(WORKSPACE_PATH).find(k => k !== 'shapes' && WORKSPACE_PATH[k] === location.pathname); if (start) setWorkspace(start, { push: false }); }
+/** Send to Shapes from CAD or Cookie: a new Shapes project holding those parts (this project stays as it is). */
+async function partsToNewShapes(list, from) {
+  if (!list.length) return;
+  if (atLimit()) return toast(`You've used all ${account.designLimit} of your designs. Delete one to make room for the Shapes copy.`, 'warn');
+  await saveNow();
+  const name = state.name;
+  loadDesignData({ id: uid(), name: `${name} (shapes)`, type: 'shapes', objects: [], settings: { ...state.settings } });
+  const added = list.map(p => addImported(p.geo, p.name, { batch: true, name: p.name })).filter(Boolean);
+  setSelection(added.map(o => o.id)); apply();
+  setTimeout(() => fitView(), 60);
+  toast(`New Shapes project "${name} (shapes)" with ${added.length} part${added.length > 1 ? 's' : ''} from ${from}. The ${from} project is in Your designs.`);
+}
+// start-up: open the project in its workspace. An address of /cad or /cookie that doesn't match the open project
+// starts a new project of that kind (a link straight to "make a cookie cutter").
+var wsReady = true;
+{
+  const want = Object.keys(WORKSPACE_PATH).find(k => k !== 'shapes' && WORKSPACE_PATH[k] === location.pathname);
+  if (want && want !== state.type) newDesign(want); else setWorkspace(state.type);
+}
 $('#cadSend').addEventListener('click', () => cadToShapes().catch(e => toast(e.message, 'error')));
 window.addEventListener('pagehide', () => { pullCad(); });
 // copy CAD work out as soon as the tab is hidden too: a closing tab may not wait for pagehide's save

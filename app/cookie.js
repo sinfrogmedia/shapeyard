@@ -1043,6 +1043,8 @@ function download() {
   a.download = ((H.name?.() || 'cookie') + ' ' + KINDS[s.kind].label).replace(/[^\w-]+/g, '-') + '.stl'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+/** A freshly drawn view of the parts, for the design's thumbnail. */
+export function thumbCanvas() { if (!renderer) return null; renderer.render(scene, camera); return renderer.domElement; }
 /** The parts as they are now, for the Export menu. */
 export function exportParts() { return parts.map((p, i) => ({ name: p.name, geo: p.geo, hex: '#' + COLOURS[i % COLOURS.length].toString(16).padStart(6, '0').toUpperCase() })); }
 function sendToShapes() {

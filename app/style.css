@@ -616,3 +616,8 @@ body.mobile .cookieside { order: 2; }
 .ckedover { pointer-events: none; }
 .ckedhint { padding: 4px 10px; background: rgba(18, 34, 59, .92); }
 body.cadmode #exportMenu [data-cmd$="Sel"], body.cookiemode #exportMenu [data-cmd$="Sel"], body.cadmode #exportMenu [data-cmd="import"], body.cookiemode #exportMenu [data-cmd="import"], body.cadmode #exportMenu [data-cmd="imageToPrint"], body.cookiemode #exportMenu [data-cmd="imageToPrint"] { display: none; }
+.typebadge { flex: none; margin: 0 6px; padding: 3px 10px; border-radius: 8px; font-weight: 700; font-size: 12px; letter-spacing: .02em; background: var(--panel2); border: 2px solid var(--border); color: var(--text); }
+.typebadge[data-type="cad"] { border-color: #4fb8f7; color: #bfe6ff; }
+.typebadge[data-type="cookie"] { border-color: var(--gold); color: #ffe7a8; }
+.dcard.typecard { gap: 6px; text-align: center; padding: 18px 12px; }
+.dcard.typecard .i { width: 34px; height: 34px; }

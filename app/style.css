@@ -601,3 +601,17 @@ body.mobile #cookiePane { position: fixed; inset: calc(var(--top-h, 56px) + var(
 body.mobile .cookieside { order: 2; }
 .ckdefaults { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; padding-top: 8px; border-top: 2px solid var(--border); }
 .ckf textarea { background: var(--panel2); color: var(--text); border: 2px solid var(--border); border-radius: 8px; padding: 5px 6px; font: inherit; resize: vertical; min-height: 30px; }
+
+/* ---- Cookie picture editor ---- */
+.ckedit { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: #16263f; }
+.ckedtop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; background: var(--panel); border-bottom: 2px solid var(--border); }
+.ckedtools, .ckedend { display: flex; gap: 3px; flex-wrap: wrap; }
+.ckedend { margin-left: auto; }
+.ckedsize { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.ckedsize input { width: 110px; accent-color: var(--accent); }
+.ckedsize output { color: var(--text); min-width: 2ch; }
+.ckedchk { display: flex; align-items: center; gap: 5px; font-size: 12.5px; }
+.ckedstage { position: relative; flex: 1; min-height: 0; overflow: hidden; cursor: crosshair; touch-action: none; }
+.ckedstage canvas { position: absolute; inset: 0; }
+.ckedover { pointer-events: none; }
+.ckedhint { padding: 4px 10px; background: rgba(18, 34, 59, .92); }

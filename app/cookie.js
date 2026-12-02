@@ -6,6 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import * as KC from './keychain.js?v=__BUILD__';
+import { openPictureEditor } from './cookieedit.js?v=__BUILD__';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -745,6 +746,31 @@ function bindTop() {
   $('#cookieStl').onclick = download;
   $('#cookieSend').onclick = sendToShapes;
   $('#cookieFit').onclick = fit;
+  $('#cookieEdit').onclick = editPicture;
+}
+let editing = null;
+function editPicture() {
+  if (editing) return;
+  // a basic shape becomes a picture first, so it can be drawn on too
+  const src = s.src === 'image' && imageURL ? imageURL : shapePicture();
+  editing = openPictureEditor($('#cookieView'), src, {
+    lineThr: s.lineThr, bgTol: s.bgTol, toast: H.toast,
+    onDone: (url, canvas) => {
+      editing = null; imageURL = url; image = toImageData(canvas);
+      s.src = 'image'; firstFit = true; renderPanel(); changed(true);
+    },
+    onCancel: () => { editing = null; },
+  });
+}
+function shapePicture() {
+  const poly = s.shape === 'star' ? starPoly() : shapePoly(s.shape), side = 800, m = 50;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const k = (side - 2 * m) / Math.max(x1 - x0, y1 - y0), w = Math.round((x1 - x0) * k + 2 * m), h = Math.round((y1 - y0) * k + 2 * m);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.fillStyle = '#c9c9c9';
+  g.beginPath(); poly.forEach(([x, y], i) => { const X = m + (x - x0) * k, Y = m + (y - y0) * k; i ? g.lineTo(X, Y) : g.moveTo(X, Y); }); g.closePath(); g.fill();
+  return c.toDataURL('image/png');
 }
 async function useFile(f) {
   if (!f.type.startsWith('image/')) { H.toast('That is not a picture', 'error'); return; }

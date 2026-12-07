@@ -18,6 +18,7 @@ import * as LID from './lid.js?v=__BUILD__';
 import { repairMesh } from './repair.js?v=__BUILD__';
 import { SHAPEYARD_THEME } from './cadtheme.js?v=__BUILD__';
 import * as CK from './cookie.js?v=__BUILD__';
+import * as SC from './sculpt.js?v=__BUILD__';
 import * as PM from './param.js?v=__BUILD__';
 
 /* =====================================================================
@@ -76,6 +77,7 @@ const ICONS = {
   list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
   wand: '<path d="m4 20 11-11"/><path d="m14 4 1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/><path d="M19 13l.5 1 1 .5-1 .5-.5 1-.5-1-1-.5 1-.5z"/>',
+  brush: '<path d="M9.06 11.9 17.7 3.3a2.1 2.1 0 0 1 3 3l-8.6 8.64"/><path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"/>',
 };
 const icon = name => `<svg class="i" viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
 $$('[data-icon]').forEach(el => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)));
@@ -3289,13 +3291,14 @@ function export3MF(onlySel) {
    items: [{ name, geo (in mm, standing on z = 0), hex }] */
 async function workspaceItems() {
   if (workspace === 'cookie') return await CK.exportParts();
+  if (workspace === 'sculpt') return await SC.exportParts();
   if (workspace === 'cad') { setCadStatus('Exporting…'); try { return (await cadMeshes()).map(x => ({ ...x, hex: '#9FB4CC' })); } finally { setCadStatus(''); } }
   return [];
 }
 async function exportWorkspace(fmt) {
   const items = await workspaceItems();
   if (!items.length) { toast(workspace === 'cad' ? 'Nothing to export: make a solid in CAD first' : 'Nothing to export yet', 'warn'); return; }
-  const what = workspace === 'cad' ? 'CAD' : 'cookie';
+  const what = workspace === 'cad' ? 'CAD' : workspace === 'sculpt' ? 'sculpt' : 'cookie';
   const file = slug(state.name) + '-' + what;
   if (fmt === 'stl' || fmt === 'obj') {
     const g = new THREE.Group(); items.forEach(it => g.add(new THREE.Mesh(it.geo)));
@@ -3333,7 +3336,7 @@ async function exportWorkspace(fmt) {
 }
 /** In CAD and Cookie the menu talks about that workspace's parts; the shapes-only entries are hidden. */
 function relabelExportMenu() {
-  const what = workspace === 'cad' ? 'the CAD solids' : workspace === 'cookie' ? 'the cookie parts' : 'whole design';
+  const what = workspace === 'cad' ? 'the CAD solids' : workspace === 'cookie' ? 'the cookie parts' : workspace === 'sculpt' ? 'the sculpt' : 'whole design';
   const set = (cmd, txt) => { const b = $(`#exportMenu [data-cmd=${cmd}]`); if (b) b.textContent = txt; };
   set('export3mf', `3MF with colours: ${what}`); set('exportStl', `STL: ${what}`); set('exportObj', `OBJ: ${what}`);
 }
@@ -3342,7 +3345,7 @@ function serialize() {
   const walk = list => list.forEach(o => { if (o.params?.blob) used.add(o.params.blob); if (o.children) walk(o.children); });
   walk(state.objects);
   const blobs = {}; used.forEach(id => { if (state.blobs[id]) blobs[id] = state.blobs[id]; });
-  return { format: 'shapeyard', version: 1, id: state.id, name: state.name, objects: state.objects, blobs, settings: state.settings, workplane: state.workplane || null, type: state.type || 'shapes', cad: state.cad || null, cookie: CK.getDoc() };
+  return { format: 'shapeyard', version: 1, id: state.id, name: state.name, objects: state.objects, blobs, settings: state.settings, workplane: state.workplane || null, type: state.type || 'shapes', cad: state.cad || null, cookie: CK.getDoc(), sculpt: SC.getDoc() };
 }
 function saveFile() {
   download(JSON.stringify(serialize()), slug(state.name) + '.shapeyard.json', 'application/json');
@@ -3590,6 +3593,7 @@ function captureThumb() {
     const helper = transform.getHelper(), hv = helper.visible;
     helper.visible = false; renderer.render(scene, camera); src = renderer.domElement; helper.visible = hv;
   } else if (type === 'cookie') src = CK.thumbCanvas();
+  else if (type === 'sculpt') src = SC.thumbCanvas();
   else { try { src = cadFrame?.contentDocument?.querySelector('canvas') || null; } catch { src = null; } }
   const c = document.createElement('canvas'), g = c.getContext('2d');
   c.width = 240; c.height = 160;
@@ -3604,7 +3608,7 @@ function captureThumb() {
   if (type !== 'shapes') {
     const label = PROJECT_TYPES[type].label;
     g.font = 'bold 15px Fredoka, sans-serif'; const w = g.measureText(label).width + 16;
-    g.fillStyle = type === 'cad' ? '#4fb8f7' : '#ffc94a'; g.beginPath(); g.roundRect(8, 8, w, 24, 7); g.fill();
+    g.fillStyle = type === 'cad' ? '#4fb8f7' : type === 'sculpt' ? '#f2a37c' : '#ffc94a'; g.beginPath(); g.roundRect(8, 8, w, 24, 7); g.fill();
     g.fillStyle = '#12223b'; g.fillText(label, 16, 25);
   }
   return c.toDataURL('image/jpeg', 0.72);
@@ -3612,6 +3616,7 @@ function captureThumb() {
 /** What the designs list shows as the count: objects in Shapes, parts in Cookie, solids in CAD. */
 function designCount() {
   if (state.type === 'cookie') return CK.partCount();
+  if (state.type === 'sculpt') return SC.partCount();
   if (state.type === 'cad') return state.cad ? 1 : 0;
   return state.objects.length;
 }
@@ -3634,7 +3639,7 @@ function saveNow() {
   if (!serverMode) { saveLocal(); return Promise.resolve(); }
   if (!account) return Promise.resolve();
   // an empty new design doesn't use one of your slots until you put something in it
-  if (!onServer.has(state.id) && !state.objects.length && !state.cad && !CK.getDoc()) { setSaveState('Not saved yet'); return Promise.resolve(); }
+  if (!onServer.has(state.id) && !state.objects.length && !state.cad && !CK.getDoc() && !SC.getDoc()) { setSaveState('Not saved yet'); return Promise.resolve(); }
   if (saving) { saveAgain = true; return saving; }
   const id = state.id;
   const body = { name: state.name, count: designCount(), thumb: captureThumb(), data: serialize() };
@@ -3660,8 +3665,9 @@ function loadDesignData(data) {
   state.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
   state.cad = typeof data.cad === 'string' ? data.cad : null;
   // each project is one type: Shapes, CAD or Cookie (older designs: whatever they hold)
-  state.type = ['shapes', 'cad', 'cookie'].includes(data.type) ? data.type : (data.objects?.length ? 'shapes' : state.cad ? 'cad' : data.cookie ? 'cookie' : 'shapes');
+  state.type = ['shapes', 'cad', 'cookie', 'sculpt'].includes(data.type) ? data.type : (data.objects?.length ? 'shapes' : state.cad ? 'cad' : data.cookie ? 'cookie' : data.sculpt ? 'sculpt' : 'shapes');
   CK.setDoc(data.cookie || null);
+  SC.setDoc(data.sculpt || null);
   cadDesignChanged();
   blobArrays.clear();
   selection.clear();
@@ -3697,6 +3703,7 @@ const PROJECT_TYPES = {
   shapes: { label: 'Shapes', icon: 'cube', hint: 'Build with blocks: boxes, cylinders, text, holes and groups' },
   cad: { label: 'CAD', icon: 'workplane', hint: 'Parametric CAD (SolidCraft): sketches, extrudes, fillets, a timeline' },
   cookie: { label: 'Cookie', icon: 'wand', hint: 'Cookie cutters, stamps, stencils and more from a picture or a shape' },
+  sculpt: { label: 'Sculpt', icon: 'brush', hint: 'Shape digital clay with brushes: push, pull, smooth and pinch it into anything' },
 };
 /** A new project of one type. With no type, show the chooser in "Your designs". */
 async function newDesign(type) {
@@ -4430,6 +4437,7 @@ function commandList() {
     { name: 'Export 3MF (with colours)', run: () => COMMANDS.export3mf() }, { name: 'Export STL', run: () => COMMANDS.exportStl() }, { name: 'Export OBJ', run: () => COMMANDS.exportObj() },
     { name: 'Save design file', run: saveFile }, { name: 'Import 3MF / STL / OBJ / design…', run: () => $('#fileInput').click() },
     { name: 'Your designs', run: openModal }, { name: 'New design…', run: () => newDesign() }, { name: 'New Shapes design', run: () => newDesign('shapes') }, { name: 'New CAD design', run: () => newDesign('cad') }, { name: 'New Cookie design', run: () => newDesign('cookie') },
+    { name: 'New Sculpt design', run: () => newDesign('sculpt') }, { name: 'Sculpt a copy of this design (turn it into clay)', run: () => sculptFromShapes() },
     { name: 'Toggle XYZ arrows', key: 'X', run: () => setArrows() },
     { name: 'Arrows: move', key: 'G', run: () => { setArrows(true); setMode('translate'); } }, { name: 'Arrows: rotate', key: 'T', run: () => { setArrows(true); setMode('rotate'); } }, { name: 'Arrows: scale', key: 'S', run: () => { setArrows(true); setMode('scale'); } },
     { name: 'Align (dots)', key: 'L', run: () => setAlignMode(), when: sel }, { name: 'Place on face', key: 'P', run: () => setTool('place'), when: sel },
@@ -5225,7 +5233,7 @@ window.addEventListener('keydown', e => {
   if (!$('#ctxMenu').classList.contains('hidden') && e.key === 'Escape') return closeMenus();
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   if (!$('#modal').classList.contains('hidden')) { if (e.key === 'Escape') closeModal(); return; }
-  if (document.body.classList.contains('cookiemode')) { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow(); } return; }
+  if (document.body.classList.contains('cookiemode') || document.body.classList.contains('sculptmode')) { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow(); } return; }
   if (document.body.classList.contains('cadmode')) { // CAD mode: SolidCraft has its own keys; only Ctrl+S saves here
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); pullCad().finally(() => saveNow()); }
     return;
@@ -5474,14 +5482,15 @@ async function cadMeshes() {
 
 /* --- Projects are one type each (Shapes, CAD, Cookie); the open project's type picks the workspace and the
    address (/, /cad, /cookie). (var: loadDesignData runs at start-up before this point.) --- */
-var WORKSPACE_PATH = { shapes: '/', cad: '/cad', cookie: '/cookie' };
+var WORKSPACE_PATH = { shapes: '/', cad: '/cad', cookie: '/cookie', sculpt: '/sculpt' };
 var workspace = 'shapes';
 function setWorkspace(mode) {
   if (!WORKSPACE_PATH[mode]) mode = 'shapes';
   const was = workspace; workspace = mode;
-  const cad = mode === 'cad', cookie = mode === 'cookie';
+  const cad = mode === 'cad', cookie = mode === 'cookie', sculpt = mode === 'sculpt';
   document.body.classList.toggle('cadmode', cad);
   document.body.classList.toggle('cookiemode', cookie);
+  document.body.classList.toggle('sculptmode', sculpt);
   $('#cadPane').hidden = !cad;
   const badge = $('#typeBadge'); if (badge) { badge.textContent = PROJECT_TYPES[mode].label; badge.dataset.type = mode; badge.title = PROJECT_TYPES[mode].hint; }
   if (location.pathname !== WORKSPACE_PATH[mode]) window.history.replaceState(null, '', WORKSPACE_PATH[mode] + location.search + location.hash);
@@ -5493,6 +5502,7 @@ function setWorkspace(mode) {
     cadTimer = setInterval(pullCad, 2500);
   }
   if (cookie) { closeMenus(); setTool('select'); CK.show(); } else CK.hide();
+  if (sculpt) { closeMenus(); setTool('select'); SC.show(); } else SC.hide();
   if (mode === 'shapes') invalidate();
   relabelExportMenu();
 }
@@ -5500,6 +5510,54 @@ CK.init({
   toast,
   name: () => state.name,
   onChange: () => scheduleSave(),
+});
+/* --- Sculpt: clay from a Shapes design. The open Shapes design stays as it is; the clay goes in a new Sculpt project. --- */
+function shapesGeometry() {
+  const g = buildExportGroup(false); if (!g) return null;
+  const parts = [];
+  g.children.forEach(m => {
+    let x = m.geometry.clone();
+    for (const k of Object.keys(x.attributes)) if (k !== 'position') x.deleteAttribute(k);
+    if (x.index) x = x.toNonIndexed();
+    x.applyMatrix4(m.matrixWorld); parts.push(x);
+  });
+  return parts.length ? mergeGeometries(parts) : null;
+}
+async function sculptFromShapes() {
+  if ((state.type || 'shapes') !== 'shapes') return toast('Open a Shapes design first, then turn it into clay', 'warn');
+  const geo = shapesGeometry(); if (!geo) return;
+  const name = state.name;
+  await newDesign('sculpt');
+  if (workspace !== 'sculpt') return; // no room for another design
+  state.name = `${name} (sculpt)`; $('#projectName').value = state.name;
+  toast('Turning it into clay…');
+  setTimeout(() => { SC.startFrom(geo); scheduleSave(); }, 30);
+}
+/** Pick one of your Shapes designs to sculpt (from the Sculpt panel). */
+function pickShapesDesign() {
+  const list = (serverMode ? remoteList : listDesigns()).filter(d => d.id !== state.id);
+  if (!list.length) return toast('You have no other designs yet: build something in a Shapes design first', 'warn');
+  openDialog({
+    title: 'Sculpt from a Shapes design',
+    body: `<p class="muted small">Opens a new Sculpt project with that design turned into clay. The design itself isn't changed.</p>` +
+      selF('Design', 'id', list.map(d => [esc(d.id), esc(d.name)]), esc(list[0].id)),
+    ok: 'Make clay',
+    onOk: async v => {
+      let d;
+      try { d = await fetchDesign(v.id); } catch (e) { return toast(e.message, 'error'); }
+      if (!d) return toast('Design not found', 'error');
+      const type = d.type || (d.objects?.length ? 'shapes' : 'other');
+      if (type !== 'shapes' || !d.objects?.length) return toast('That one isn’t a Shapes design with shapes in it', 'warn');
+      await openDesign(v.id);
+      sculptFromShapes();
+    },
+  });
+}
+SC.init({
+  toast,
+  name: () => state.name,
+  onChange: () => scheduleSave(),
+  pickShapesDesign,
 });
 // start-up: open the project in its workspace. An address of /cad or /cookie that doesn't match the open project
 // starts a new project of that kind (a link straight to "make a cookie cutter").

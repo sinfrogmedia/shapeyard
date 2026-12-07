@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Sculpt (digital clay)
+
+A fourth kind of project: shape a lump of clay with brushes, in the spirit of Nomad Sculpt, then print it.
+
+- **New Sculpt design** (in *Your designs* or Ctrl+K). The address is `/sculpt`, and a link there starts a new Sculpt project.
+- **Brushes:**
+  - clay, draw, inflate, smooth, flatten, crease, pinch, grab and mask
+  - Ctrl digs in, Shift smooths, and masked clay (shown darker) is protected
+  - size (in screen pixels) and strength sliders, and left/right mirror (X)
+  - hold F and move the mouse to set the size, Shift+F for the strength (Esc puts it back); `[` and `]` also change the size
+  - pen pressure changes the size and strength, each with its own switch
+  - letter keys pick brushes (flatten is T); Ctrl+Z / Ctrl+Y undo and redo; Home fits the view
+- **Pieces:**
+  - add a ball, block, cylinder, ring or capsule as a separate piece
+  - move, turn and resize it with handles
+  - duplicate it, mirror-copy it to the other side, or delete it
+  - **Merge pieces** joins overlapping pieces into one solid
+  - the status line counts the pieces, and Export warns if they aren't merged
+- **Remesh** rebuilds the clay with even triangles (voxels, then put back on the shape). It keeps the mask and gives a closed solid for printing. The detail can be set.
+- **Make the bottom flat** cuts a set number of millimetres off the bottom, previewed as a red plane, and stands the sculpt on the bed.
+- **Look:** clay, red wax, white plaster, jade or chrome, to see the shape better.
+- **Start from:**
+  - a ball, block, cylinder, ring or capsule
+  - an imported STL or OBJ
+  - one of your Shapes designs: *Sculpt a copy of this design* in Ctrl+K, or *From a Shapes design…* in the Sculpt panel. The design itself isn't changed.
+- **Size for printing** scales the sculpt to a height in mm. **Export** saves it as 3MF, STL or OBJ, standing on the bed.
+- The sculpt is saved inside the design, compressed: 16-bit positions, delta-coded triangles and gzip. A 150,000-triangle sculpt is well under 1 MB.
+
 ## 1.2.0 (2026-12-01)
 
 Everything since 1.1.0. Shapeyard now makes three kinds of project, adds a parametric CAD mode and a cookie cutter maker, and gains several new tools for the shapes designer.

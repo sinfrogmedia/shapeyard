@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<base href="/"><!-- every file loads from the site root, also at /cookie, /cad and any deeper address -->
+<base href="/"><!-- every file loads from the site root, also at /cookie, /cad, /sculpt and any deeper address -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#19304f">
 <meta name="mobile-web-app-capable" content="yes">
@@ -128,6 +128,13 @@
   <section id="cadPane" hidden>
     <div class="cadhost"></div>
     <span class="cadcredit small">CAD by <a href="https://github.com/tangency-labs/solidcraft" target="_blank" rel="noopener">SolidCraft</a> · <a href="licenses/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener" title="MIT / Apache-2.0 licences and notices">licences</a></span>
+  </section>
+  <section id="sculptPane" hidden>
+    <aside class="cookieside sculptside"><h3>Sculpt</h3><div id="sculptSettings"></div><input type="file" id="sculptFile" accept=".stl,.obj" hidden></aside>
+    <div class="cookiemain">
+      <div id="sculptView"><canvas id="sculptCanvas"></canvas></div>
+      <div class="cookiebottom"><span id="sculptStatus" class="muted small"></span><span class="muted small">Export (top right) saves the sculpt as 3MF, STL or OBJ</span></div>
+    </div>
   </section>
   <section id="cookiePane" hidden>
     <aside class="cookieside"><h3>Cookie cutter</h3><div id="cookieSettings"></div></aside>

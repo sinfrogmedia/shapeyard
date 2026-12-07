@@ -2,11 +2,12 @@
 
 Made by **FrogPrints** · follow on TikTok: [@frog3dprints](https://www.tiktok.com/@frog3dprints)
 
-A self-hosted, browser-based modeler for 3D-printable parts, with three kinds of project:
+A self-hosted, browser-based modeler for 3D-printable parts, with four kinds of project:
 
 - **Shapes:** build parts by stacking basic shapes, turning some into holes, and grouping them. Grouping does real CSG (solid geometry) work: it merges the solids and cuts the holes out.
 - **CAD:** parametric CAD (sketches, constraints, extrudes, fillets, a history timeline), powered by [SolidCraft](https://github.com/tangency-labs/solidcraft).
 - **Cookie:** turn a picture or a basic shape into cookie cutters, imprint cutters, stamps, stencils, texture rollers and more.
+- **Sculpt:** shape digital clay with brushes, symmetry, a lasso, stamps and paint, in the spirit of Nomad Sculpt, then print it in one colour or several.
 
 It works with a mouse and on phones and tablets, and exports 3MF files that open straight in slicers such as OrcaSlicer. See [CHANGELOG.md](CHANGELOG.md) for what's new.
 
@@ -48,9 +49,9 @@ Two containers run: **shapeyard** (nginx serving the app) and **shapeyard-api** 
 - Back up accounts and designs: `docker run --rm -v shapeyard_shapeyard-data:/data -v ${PWD}:/out alpine cp /data/shapeyard.db /out/`
 - There's no email sending, so "forgot password" is handled by an admin resetting it.
 
-## Projects: Shapes, CAD and Cookie
+## Projects: Shapes, CAD, Cookie and Sculpt
 
-**New design** (in *Your designs*, or Ctrl+K) asks what to make, and each project stays that kind. The top bar shows the kind, and the address follows it: `/`, `/cad`, `/cookie`. **Export** (top right) saves what the current project makes as 3MF with colours, STL or OBJ.
+**New design** (in *Your designs*, or Ctrl+K) asks what to make, and each project stays that kind. The top bar shows the kind, and the address follows it: `/`, `/cad`, `/cookie`, `/sculpt`. **Export** (top right) saves what the current project makes as 3MF with colours, STL or OBJ.
 
 - **CAD** is [SolidCraft](https://github.com/tangency-labs/solidcraft) by Tangency Labs, embedded unmodified in Shapeyard's colours. The CAD model is saved inside the design. The image build downloads the official SolidCraft web build (pinned version, checked against its SHA-256) and serves it at `/cad/`. It runs in the same container, and SolidCraft's files aren't stored in this repository. It needs a browser with WebGPU or WebGL2, and the first load is a large download.
 - **Cookie** makes:
@@ -60,6 +61,23 @@ Two containers run: **shapeyard** (nginx serving the app) and **shapeyard-api** 
   - sets (one per shape in a picture), multi-cutters and mirrored pairs
 
   It has blade, handle, imprint, stamp and text settings (text round the handle, name plates), a picture editor, and your own defaults and named profiles. Blades have smooth sloped cutting edges, and every part is one watertight solid (manifold-3d).
+- **Sculpt** starts from a ball of clay (or a block, cylinder, ring or capsule, an imported STL/OBJ, or one of your Shapes designs) and shapes it with brushes. Drag on the clay to sculpt and around it to turn the view.
+  - Brushes: clay, draw, inflate, smooth, flatten, crease, pinch, grab, mask (masked clay is protected) and paint. Hold Ctrl to dig in, Shift to smooth.
+  - Brush size in screen pixels, strength, undo/redo (Ctrl+Z / Ctrl+Y). Letters pick brushes (C, D, I, S, T, E, P, G, M, B for Paint, L for Lasso, and V for Pieces).
+  - **Symmetry:** mirror left/right (X), front/back (Y) and top/bottom (Z), and radial copies (up to 16) around the middle. Every brush, the lasso and the brush rings follow it.
+  - **Add detail where you brush:** splits the triangles under the brush as you sculpt (longest edges first, the new points lifted onto the curve), so small brushes get fine detail without a Remesh. *Brush detail* sets how fine.
+  - Hold F and move the mouse to change the brush size (Shift+F: strength); `[` and `]` work too. With a drawing tablet, pen pressure changes the size and strength (each can be turned off).
+  - **Brush edge** (smooth, round, sharp or flat) and **stamps**: scales, skin pores, fabric, rock, rivets, bricks, or *your own picture* (light parts press in the most, and it tiles). Clay, Draw, Inflate, Flatten, Mask and Paint press the pattern in, lined up from stroke to stroke, at a size you set.
+  - **Paint:** seven colours plus the clay colour, all editable and saved in the design. Painted sculpts export as a multi-colour 3MF with a colour per triangle, which Bambu Studio, OrcaSlicer and PrusaSlicer read as painted filaments (colour n = filament n). Number keys 1 to 7 pick a colour.
+  - **Lasso:** draw round an area to mask it, paint it, cut it away or keep only it. It goes right through the clay. Cuts come out as a closed solid, with the cut face flat on the lasso's sides.
+  - **Pieces:** add a ball, block, cylinder, ring or capsule as its own piece, then move, turn or resize it with handles. Duplicate it, make a mirrored copy on the other side, or delete it. **Merge pieces** joins overlapping pieces into one solid. **Shell from the mask** makes a new piece, a skin of a set thickness over the masked clay (armour, clothes, a helmet).
+  - **Remesh** rebuilds the surface with even triangles from voxels and puts it back on the shape, so stretched areas take detail again and the result is one closed solid for printing. **Reduce** takes triangles away where the surface is plain (quadric edge collapse) and keeps them where there's detail; masked clay and painted borders are left alone.
+  - **Look:** clay, red wax, white plaster, jade or chrome (matcaps drawn in code, no image files). It only changes the view. A **reference picture** can sit over or behind the clay, with its see-through, size and position set; it's saved in the design.
+  - **Size for printing** scales it to a height in mm. **Make the bottom flat** cuts a set amount off the bottom (previewed in red) so it sits flat on the bed.
+  - **Hollow it out** leaves walls of a set thickness and empties the inside (distance field on the voxel grid), with an optional drain hole straight down, to save material.
+  - **Check for problems** marks overhangs steeper than 45° in red and walls thinner than a set thickness in yellow.
+  - *Sculpt a copy of this design* (Ctrl+K, in a Shapes design) turns the design into clay in a new Sculpt project.
+  - The sculpt is saved inside the design, compressed (16-bit positions, delta-coded triangles, gzip), with its mask, paint, colours and reference picture.
 
 ## Features (Shapes)
 
@@ -164,7 +182,8 @@ Two containers run: **shapeyard** (nginx serving the app) and **shapeyard-api** 
 ```
 app/            static site (index.html, style.css, main.js, geo.js for the shape builders and modifiers,
                 param.js parametric parts, keychain.js image to print, lid.js, repair.js mesh repair,
-                cookie.js + cookieedit.js Cookie mode, cadtheme.js SolidCraft's Shapeyard theme)
+                cookie.js + cookieedit.js Cookie mode, sculpt.js Sculpt mode,
+                cadtheme.js SolidCraft's Shapeyard theme)
 server/         accounts + design storage API (server.mjs, Dockerfile; Node 22, no npm packages)
 Dockerfile      node stage installs pinned three.js, CSG libs and fonts; nginx stage serves them
 .env.example    settings you can copy to .env

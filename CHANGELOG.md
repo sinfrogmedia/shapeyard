@@ -8,27 +8,40 @@ A fourth kind of project: shape a lump of clay with brushes, in the spirit of No
 
 - **New Sculpt design** (in *Your designs* or Ctrl+K). The address is `/sculpt`, and a link there starts a new Sculpt project.
 - **Brushes:**
-  - clay, draw, inflate, smooth, flatten, crease, pinch, grab and mask
+  - clay, draw, inflate, smooth, flatten, crease, pinch, grab, mask and paint
   - Ctrl digs in, Shift smooths, and masked clay (shown darker) is protected
-  - size (in screen pixels) and strength sliders, and left/right mirror (X)
+  - size (in screen pixels) and strength sliders
   - hold F and move the mouse to set the size, Shift+F for the strength (Esc puts it back); `[` and `]` also change the size
   - pen pressure changes the size and strength, each with its own switch
-  - letter keys pick brushes (flatten is T); Ctrl+Z / Ctrl+Y undo and redo; Home fits the view
+  - letter keys pick brushes (flatten is T, paint B, lasso L); Ctrl+Z / Ctrl+Y undo and redo; Home fits the view
+- **Symmetry:** mirror left/right (X), front/back (Y) and top/bottom (Z), and up to 16 radial copies around the middle. Brushes, the lasso and the brush rings all follow it.
+- **Add detail where you brush:** the triangles under the brush split as you sculpt, so small brushes get fine detail without a Remesh. *Brush detail* sets how fine. It stays quick on big clay (about 30 ms a move at 450,000 triangles).
+- **Paint** for multi-colour prints:
+  - seven colours plus the clay colour, all editable and saved in the design; keys 1 to 7 pick one
+  - the 3MF export gets a colour per triangle, which Bambu Studio, OrcaSlicer and PrusaSlicer read as painted filaments (colour n = filament n)
+  - masked clay isn't painted, so a mask makes clean borders
+- **Lasso:** draw round an area to mask it, paint it, cut it away or keep only it. It goes right through the clay; cuts give a closed solid with the cut face flat on the lasso's sides.
 - **Pieces:**
   - add a ball, block, cylinder, ring or capsule as a separate piece
   - move, turn and resize it with handles
   - duplicate it, mirror-copy it to the other side, or delete it
   - **Merge pieces** joins overlapping pieces into one solid
+  - **Shell from the mask:** a new piece, a skin of a set thickness over the masked clay (armour, clothes, a helmet)
   - the status line counts the pieces, and Export warns if they aren't merged
-- **Remesh** rebuilds the clay with even triangles (voxels, then put back on the shape). It keeps the mask and gives a closed solid for printing. The detail can be set.
+- **Remesh** rebuilds the clay with even triangles (voxels, then put back on the shape). It keeps the mask and paint and gives a closed solid for printing. The detail can be set.
+- **Reduce** takes triangles away where the surface is plain and keeps them where there's detail (quadric edge collapse): a 305,000-triangle ball goes to 92,000 in about a second, staying within 0.01 mm. Masked clay and painted borders are left alone.
 - **Make the bottom flat** cuts a set number of millimetres off the bottom, previewed as a red plane, and stands the sculpt on the bed.
-- **Look:** clay, red wax, white plaster, jade or chrome, to see the shape better.
+- **Hollow it out:** walls of a set thickness, with an optional drain hole straight down from the hollow. The toast says how much material it saves.
+- **Check for problems:** overhangs steeper than 45° turn red and walls thinner than a set thickness turn yellow, with a summary.
+- **Brush edge:** smooth, round, sharp or flat.
+- **Stamps:** scales, skin pores, fabric, rock, rivets, bricks, or your own picture (it tiles; light parts press in the most), with a size slider and a preview. Clay, Draw, Inflate, Flatten, Mask and Paint press the pattern in, and Ctrl presses it the other way. Strokes side by side line up.
+- **Look:** clay, red wax, white plaster, jade or chrome, to see the shape better. A **reference picture** can sit over or behind the clay (see-through, size and position adjustable), and is saved in the design.
 - **Start from:**
   - a ball, block, cylinder, ring or capsule
   - an imported STL or OBJ
   - one of your Shapes designs: *Sculpt a copy of this design* in Ctrl+K, or *From a Shapes design…* in the Sculpt panel. The design itself isn't changed.
 - **Size for printing** scales the sculpt to a height in mm. **Export** saves it as 3MF, STL or OBJ, standing on the bed.
-- The sculpt is saved inside the design, compressed: 16-bit positions, delta-coded triangles and gzip. A 150,000-triangle sculpt is well under 1 MB.
+- The sculpt is saved inside the design, compressed: 16-bit positions, delta-coded triangles and gzip, with the mask, paint, colours and reference picture. A 150,000-triangle sculpt is well under 1 MB.
 
 ## 1.2.0 (2026-12-01)
 

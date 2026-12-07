@@ -3307,8 +3307,11 @@ async function exportWorkspace(fmt) {
     toast(`${fmt.toUpperCase()} exported: ${items.length} part${items.length > 1 ? 's' : ''}`);
     return;
   }
-  // 3MF: one object per part, each in its colour, set in the middle of the bed
-  const colors = [...new Set(items.map(it => it.hex.toUpperCase()))];
+  // 3MF: one object per part, each in its colour, set in the middle of the bed. A part with faceCols (a painted
+  // sculpt) also gets a colour per triangle: the standard 3MF way (p1), plus the painting Bambu Studio / OrcaSlicer
+  // (paint_color) and PrusaSlicer (mmu_segmentation) read, with filament n for colour n of the list.
+  const colors = [...new Set(items.flatMap(it => [it.hex.toUpperCase(), ...(it.faceCols ? [...new Set(it.faceCols)].map(k => it.pal[k].toUpperCase()) : [])]))];
+  const paintCode = n => (n < 3 ? String(n << 2) : (n - 3).toString(16).toUpperCase() + 'C'); // filament n (1-based) as a slicer paint state
   const all = new THREE.Box3(); items.forEach(it => { it.geo.computeBoundingBox(); all.union(it.geo.boundingBox); });
   const c = all.getCenter(new V3());
   const shift = new THREE.Matrix4().makeTranslation(bedSize[0] / 2 - c.x, bedSize[1] / 2 - c.y, -all.min.z);
@@ -3318,11 +3321,17 @@ async function exportWorkspace(fmt) {
     g.applyMatrix4(shift); g = mergeVertices(g, 1e-4);
     const p = g.attributes.position.array, idx = g.index.array, v = [], t = [];
     for (let k = 0; k < p.length; k += 3) v.push(`<vertex x="${+p[k].toFixed(4)}" y="${+p[k + 1].toFixed(4)}" z="${+p[k + 2].toFixed(4)}"/>`);
-    for (let k = 0; k < idx.length; k += 3) if (idx[k] !== idx[k + 1] && idx[k + 1] !== idx[k + 2] && idx[k] !== idx[k + 2]) t.push(`<triangle v1="${idx[k]}" v2="${idx[k + 1]}" v3="${idx[k + 2]}"/>`);
+    const fcol = it.faceCols ? it.pal.map(h => colors.indexOf(h.toUpperCase())) : null;
+    for (let k = 0; k < idx.length; k += 3) {
+      if (idx[k] === idx[k + 1] || idx[k + 1] === idx[k + 2] || idx[k] === idx[k + 2]) continue;
+      let extra = '';
+      if (fcol) { const ci = fcol[it.faceCols[k / 3]], code = paintCode(ci + 1); extra = ` p1="${ci}" paint_color="${code}" slic3rpe:mmu_segmentation="${code}"`; }
+      t.push(`<triangle v1="${idx[k]}" v2="${idx[k + 1]}" v3="${idx[k + 2]}"${extra}/>`);
+    }
     res.push(`<object id="${i + 2}" type="model" name="${esc(it.name)}" pid="1" pindex="${colors.indexOf(it.hex.toUpperCase())}"><mesh><vertices>${v.join('')}</vertices><triangles>${t.join('')}</triangles></mesh></object>`);
     buildItems.push(`<item objectid="${i + 2}"/>`);
   });
-  const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">` +
+  const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">` +
     `<metadata name="Application">Shapeyard</metadata><metadata name="Title">${esc(state.name)} (${what})</metadata><resources>` +
     `<basematerials id="1">${colors.map((h, i) => `<base name="Colour ${i + 1}" displaycolor="${h}FF"/>`).join('')}</basematerials>` +
     res.join('') + `</resources><build>${buildItems.join('')}</build></model>`;

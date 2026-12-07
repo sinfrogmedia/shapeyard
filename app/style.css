@@ -640,3 +640,23 @@ body.cadmode #exportMenu [data-cmd$="Sel"], body.cookiemode #exportMenu [data-cm
 #sculptFit { position: absolute; top: 8px; left: 8px; }
 .scadj { position: absolute; transform: translate(-50%, calc(-100% - 14px)); pointer-events: none; background: rgba(18, 34, 59, .92); border: 2px solid var(--border); border-radius: 8px; padding: 3px 9px; font-weight: 700; font-size: 13px; white-space: nowrap; }
 .scadj[hidden] { display: none; }
+.scstamp { display: flex; gap: 8px; align-items: flex-end; }
+.scstamp .ckf { flex: 1; }
+.scstampview { width: 48px; height: 48px; border-radius: 8px; border: 2px solid var(--border); margin-bottom: 7px; image-rendering: auto; }
+.schollow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; padding-top: 6px; border-top: 2px solid var(--border); }
+.schollow { align-items: end; }
+#sculptCanvas { position: relative; z-index: 1; }
+#sculptFit, .scadj { z-index: 3; }
+.sclasso { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+.scref { position: absolute; left: 50%; top: 50%; max-width: none; pointer-events: none; z-index: 0; user-select: none; }
+.scref.front { z-index: 2; }
+.scref[hidden] { display: none; }
+.scpal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 8px 0 4px; }
+.scsw { height: 26px; border-radius: 7px; border: 2px solid var(--border); cursor: pointer; padding: 0; }
+.scsw.on { outline: 3px solid var(--accent); outline-offset: 1px; }
+.scpalrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.scpalrow input[type=color] { width: 100%; height: 30px; padding: 0 2px; border: 2px solid var(--border); border-radius: 8px; background: var(--panel2); cursor: pointer; }
+.scsym { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 2px; }
+.scsym .ckf.chk { margin: 0; }
+.scsym .ckf:not(.chk) { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; }
+.scsym .ckf:not(.chk) .scnum { width: 56px; }
